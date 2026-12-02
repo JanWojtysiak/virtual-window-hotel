@@ -17,13 +17,15 @@ def handler(ws):
         clients.discard(ws)
 
 
-def _run_server(host: str, port: int):
-    with serve(handler, host, port) as server:
-        server.serve_forever()
-
-
 def start_ws_server(host: str = "localhost", port: int = 8765):
-    threading.Thread(target=_run_server, args=(host, port), daemon=True).start()
+    try:
+        server = serve(handler, host, port)
+    except OSError:
+        raise SystemExit(
+            f"Port {port} jest zajęty – czy head-tracking już działa w innym oknie?\n"
+            f"Zamknij poprzednią instancję i uruchom ponownie."
+        )
+    threading.Thread(target=server.serve_forever, daemon=True).start()
 
 
 def send_to_browser(data: dict):
