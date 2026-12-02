@@ -75,6 +75,33 @@ export function fitVerticalFov(
   return 2 * Math.atan(span / 2 / distance);
 }
 
+/**
+ * Geometry of a glazing that leans outwards (top further out than the bottom), like the
+ * panoramic glass of an observation deck. `height` is the vertical floor-to-ceiling
+ * height, `tilt` the lean from vertical in radians. Returns the length of the slanted pane,
+ * how far the top edge sits behind the bottom one (along -z) and the z offset of the pane
+ * centre relative to the bottom edge.
+ */
+export function leaningGlazing(
+  height: number,
+  tilt: number,
+): { slantHeight: number; topSetback: number; centerSetback: number } {
+  const topSetback = height * Math.tan(tilt);
+  return {
+    slantHeight: height / Math.cos(tilt),
+    topSetback,
+    centerSetback: topSetback / 2,
+  };
+}
+
+/**
+ * Height of a point mirrored across a horizontal plane at `planeY`. A cube map captured
+ * from the mirrored eye shows exactly what the eye sees reflected in that plane.
+ */
+export function mirrorHeight(y: number, planeY: number): number {
+  return 2 * planeY - y;
+}
+
 /** Ease-out cubic progress 0 → 1 of the intro "walk up to the window" after `time` s. */
 export function introProgress(time: number, duration: number): number {
   const t = Math.min(Math.max(time / duration, 0), 1);

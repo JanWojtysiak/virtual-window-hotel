@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { generateSmudgeMap } from '../utils/smudgeMap';
 
 // The pane is drawn as two coplanar meshes:
@@ -7,7 +6,8 @@ import { generateSmudgeMap } from '../utils/smudgeMap';
 //      glass) and refracts it through procedural rain drops: inside a drop the image is
 //      flipped and blurred like through a tiny lens. Smudges add haze and blur.
 //   2. `surface` – MeshPhysicalMaterial with additive blending: only its reflections are
-//      added (interior environment map + lamp highlights), roughness comes from smudges.
+//      added (the captured room as environment map + lamp highlights), roughness comes
+//      from smudges.
 
 const viewVertexShader = /* glsl */ `
   varying vec2 vUv;
@@ -26,6 +26,7 @@ const viewFragmentShader = /* glsl */ `
   uniform float uRain;
   uniform float uWind;
   uniform float uNight;
+  uniform float uExposure;
   varying vec2 vUv;
 
   float hash11(float p) {
@@ -131,6 +132,10 @@ const viewFragmentShader = /* glsl */ `
     float haze = smudge * 0.09 + rain * 0.06;
     color = mix(color, vec3(dot(color, vec3(0.333)) * 0.9 + 0.08), haze);
 
+    // Thick float glass absorbs a little light, mostly red (faint green tint). The camera
+    // is exposed for the room, so the daylight outside is brighter than the interior.
+    color *= vec3(0.93, 0.975, 0.955) * uExposure;
+
     gl_FragColor = vec4(color, 1.0);
     #include <colorspace_fragment>
   }
@@ -140,6 +145,8 @@ export interface WindowGlass {
   /** Add both meshes to the scene at the glass position. */
   readonly object: THREE.Group;
   setSceneTexture(texture: THREE.Texture): void;
+  /** Pre-filtered capture of the room that the glass reflects. */
+  setEnvironment(texture: THREE.Texture | null): void;
   setResolution(width: number, height: number): void;
   update(time: number, rain: number, wind: number, night: number): void;
   reupload(): void;
@@ -148,11 +155,7 @@ export interface WindowGlass {
 
 const SMUDGE_SIZE = 256;
 
-export function createWindowGlass(
-  renderer: THREE.WebGLRenderer,
-  width: number,
-  height: number,
-): WindowGlass {
+export function createWindowGlass(width: number, height: number): WindowGlass {
   // The map has row 0 at the top; textures have row 0 at the bottom (uv.y = 0).
   const top = generateSmudgeMap(SMUDGE_SIZE, 42);
   const smudge = new Uint8Array(top.length);
@@ -189,13 +192,6 @@ export function createWindowGlass(
   roughnessTexture.magFilter = THREE.LinearFilter;
   roughnessTexture.needsUpdate = true;
 
-  // Interior reflection: a neutral "room" environment, pre-filtered for rough reflections.
-  const pmrem = new THREE.PMREMGenerator(renderer);
-  const roomEnv = new RoomEnvironment();
-  const envMap = pmrem.fromScene(roomEnv, 0.12).texture;
-  roomEnv.dispose();
-  pmrem.dispose();
-
   const geometry = new THREE.PlaneGeometry(width, height);
 
   const viewMaterial = new THREE.ShaderMaterial({
@@ -208,6 +204,7 @@ export function createWindowGlass(
       uRain: { value: 0 },
       uWind: { value: 0 },
       uNight: { value: 0 },
+      uExposure: { value: 1 },
     },
     vertexShader: viewVertexShader,
     fragmentShader: viewFragmentShader,
@@ -222,8 +219,8 @@ export function createWindowGlass(
     roughnessMap: roughnessTexture,
     ior: 1.5,
     specularIntensity: 1,
-    envMap,
-    envMapIntensity: 0.3,
+    // Fresnel of the material already keeps the reflection at ~4 % head-on.
+    envMapIntensity: 1,
     transparent: true,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
@@ -243,6 +240,11 @@ export function createWindowGlass(
     setSceneTexture(texture) {
       u.uScene.value = texture;
     },
+    setEnvironment(texture) {
+      if (surfaceMaterial.envMap === texture) return;
+      surfaceMaterial.envMap = texture;
+      surfaceMaterial.needsUpdate = true;
+    },
     setResolution(w, h) {
       u.uResolution.value.set(w, h);
     },
@@ -251,8 +253,7 @@ export function createWindowGlass(
       u.uRain.value = rain;
       u.uWind.value = wind;
       u.uNight.value = night;
-      // Reflections of the room are much more visible when it is dark outside.
-      surfaceMaterial.envMapIntensity = 0.04 + night * 0.16;
+      u.uExposure.value = 1.12 - night * 0.12;
     },
     reupload() {
       smudgeTexture.needsUpdate = true;
@@ -264,7 +265,6 @@ export function createWindowGlass(
       surfaceMaterial.dispose();
       smudgeTexture.dispose();
       roughnessTexture.dispose();
-      envMap.dispose();
     },
   };
 }

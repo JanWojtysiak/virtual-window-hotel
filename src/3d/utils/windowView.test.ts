@@ -4,6 +4,8 @@ import {
   fitVerticalFov,
   idleSway,
   introProgress,
+  leaningGlazing,
+  mirrorHeight,
   mullionPositions,
   outdoorHalfExtents,
   outdoorPlaneScale,
@@ -88,6 +90,24 @@ describe('fitVerticalFov', () => {
   });
 });
 
+describe('leaningGlazing', () => {
+  it('is a plain vertical pane without tilt', () => {
+    const g = leaningGlazing(4, 0);
+    expect(g.slantHeight).toBeCloseTo(4);
+    expect(g.topSetback).toBeCloseTo(0);
+    expect(g.centerSetback).toBeCloseTo(0);
+  });
+
+  it('gets longer and sets the top back when leaning out', () => {
+    const tilt = Math.PI / 12; // 15°
+    const g = leaningGlazing(4, tilt);
+    expect(g.slantHeight).toBeGreaterThan(4);
+    // The slanted pane, its vertical height and the setback form a right triangle.
+    expect(g.slantHeight ** 2).toBeCloseTo(16 + g.topSetback ** 2);
+    expect(g.centerSetback).toBeCloseTo(g.topSetback / 2);
+  });
+});
+
 describe('introProgress', () => {
   it('starts at 0, ends at 1 and eases out', () => {
     expect(introProgress(0, 2)).toBe(0);
@@ -118,5 +138,17 @@ describe('generateSmudgeMap', () => {
     const dirty = a.filter((v) => v > 20).length;
     expect(dirty).toBeGreaterThan(64);
     expect(dirty).toBeLessThan(64 * 64);
+  });
+});
+
+describe('mirrorHeight', () => {
+  it('mirrors a point across a horizontal plane', () => {
+    expect(mirrorHeight(1.65, 0)).toBeCloseTo(-1.65);
+    expect(mirrorHeight(-0.45, -2.1)).toBeCloseTo(-3.75);
+  });
+
+  it('keeps points on the plane in place and is its own inverse', () => {
+    expect(mirrorHeight(-2.1, -2.1)).toBeCloseTo(-2.1);
+    expect(mirrorHeight(mirrorHeight(0.7, -2.1), -2.1)).toBeCloseTo(0.7);
   });
 });

@@ -1,7 +1,9 @@
 import * as THREE from 'three';
+import { createPostFx } from '../core/PostFx';
+import { createEnvironmentProbe } from '../lighting/EnvironmentProbe';
 import { createRenderer } from '../objects/DepthMesh';
 import { createPhotoRelief, type DepthMeshSource } from '../objects/PhotoRelief';
-import { createWindowFrame, loadWindowModel, WINDOW } from '../objects/WindowFrame';
+import { createWindowFrame, GLAZING, loadWindowModel, WINDOW } from '../objects/WindowFrame';
 import { createWindowGlass } from '../objects/WindowGlass';
 import { createCurtain, type Curtain } from '../objects/Curtain';
 import {
@@ -9,6 +11,7 @@ import {
   fitVerticalFov,
   idleSway,
   introProgress,
+  mirrorHeight,
   outdoorHalfExtents,
   outdoorPlaneScale,
 } from '../utils/windowView';
@@ -147,9 +150,10 @@ export function mountWindowView(
     scene.add(m);
   });
 
-  // --- Glass: refraction pass input + physical reflections. ---
-  const glass = createWindowGlass(renderer, WINDOW.OPENING_WIDTH, WINDOW.OPENING_HEIGHT);
-  glass.object.position.z = WINDOW.GLASS_Z;
+  // --- Glass: refraction pass input + physical reflections, leaning with the profiles. ---
+  const glass = createWindowGlass(WINDOW.OPENING_WIDTH, GLAZING.slantHeight);
+  glass.object.position.set(0, 0, WINDOW.GLASS_Z - GLAZING.centerSetback);
+  glass.object.rotation.x = -WINDOW.TILT;
   scene.add(glass.object);
   const outsideTarget = new THREE.WebGLRenderTarget(1, 1, {
     generateMipmaps: true,
@@ -158,6 +162,12 @@ export function mountWindowView(
     colorSpace: THREE.SRGBColorSpace,
   });
   glass.setSceneTexture(outsideTarget.texture);
+
+  // --- Reflection probes: one for the glass (room interior), one mirrored for the floor. ---
+  const roomProbe = createEnvironmentProbe(renderer, 128);
+  const floorProbe = createEnvironmentProbe(renderer, 128, [OUTSIDE_LAYER]);
+  const probePos = new THREE.Vector3();
+  let envDirty = true;
 
   // --- Curtains: two floor-length sheer panels gathered at the sides, hung from a ceiling
   // track in the curtain pocket. ---
@@ -213,6 +223,9 @@ export function mountWindowView(
   const moonColor = new THREE.Color(0x8fa6d8);
   const sunColor = new THREE.Color(0xfff1dc);
 
+  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const postFx = createPostFx(renderer, scene, camera, { animateGrain: !reducedMotion });
+
   const applyLighting = (): void => {
     const n = state.night;
     const wet = state.rain;
@@ -228,6 +241,8 @@ export function mountWindowView(
     sun.color.copy(sunColor).lerp(moonColor, n);
     lamp.intensity = dayNight(0, 6, n);
     frame.setDownlights(n);
+    postFx.setBloom(dayNight(0.18, 0.32, n));
+    envDirty = true;
   };
   applyLighting();
 
@@ -240,6 +255,7 @@ export function mountWindowView(
   const onContextRestored = (): void => {
     relief.reupload();
     glass.reupload();
+    envDirty = true;
     options.onContextChange?.(true);
   };
   canvas.addEventListener('webglcontextlost', onContextLost);
@@ -252,6 +268,7 @@ export function mountWindowView(
     const w = Math.max(host.clientWidth, 1);
     const h = Math.max(host.clientHeight, 1);
     renderer.setSize(w, h, false);
+    postFx.setSize(w, h);
     camera.aspect = w / h;
     const needH = WINDOW.OPENING_HEIGHT + 0.3;
     const needW = WINDOW.OPENING_WIDTH + 0.5;
@@ -268,7 +285,6 @@ export function mountWindowView(
   resize();
 
   // --- Viewer: pointer position moves the head; idle → slow sway. ---
-  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const timer = new THREE.Timer();
   const target = new THREE.Vector2(0, 0);
   const current = new THREE.Vector2(0, 0);
@@ -324,14 +340,26 @@ export function mountWindowView(
 
     glass.update(time, state.rain, state.wind, state.night);
 
+    if (envDirty) {
+      envDirty = false;
+      glass.object.visible = false;
+      probePos.set(0, VIEWER_HEIGHT, 1.2);
+      glass.setEnvironment(roomProbe.capture(scene, probePos));
+      frame.floor.visible = false;
+      probePos.set(0, mirrorHeight(VIEWER_HEIGHT, floorY), VIEWER_DISTANCE);
+      frame.setFloorReflection(floorProbe.capture(scene, probePos));
+      frame.floor.visible = true;
+      glass.object.visible = true;
+    }
+
     // Pass 1: only the outdoors, into a texture the glass shader refracts.
     camera.layers.set(OUTSIDE_LAYER);
     renderer.setRenderTarget(outsideTarget);
     renderer.render(scene, camera);
-    // Pass 2: the room. The glass covers the opening, so the outdoors is not drawn again.
+    // Pass 2: the room through PostFx. The glass covers the opening, so the outdoors is not drawn again.
     camera.layers.set(0);
     renderer.setRenderTarget(null);
-    renderer.render(scene, camera);
+    postFx.render(time);
   });
 
   return {
@@ -360,6 +388,9 @@ export function mountWindowView(
       relief.dispose();
       frame.dispose();
       glass.dispose();
+      roomProbe.dispose();
+      floorProbe.dispose();
+      postFx.dispose();
       for (const c of curtains) c.dispose();
       model?.traverse((o) => {
         if (o instanceof THREE.Mesh) {
