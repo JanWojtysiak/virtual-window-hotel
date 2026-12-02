@@ -1,2 +1,2 @@
 // Lighting rigs, time-of-day presets.
-export {};
+export * from './EnvironmentProbe';

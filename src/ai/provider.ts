@@ -3,32 +3,23 @@ export type ProviderId = 'claude' | 'codex' | 'gemini';
 export interface ProviderConfig {
   id: ProviderId;
   label: string;
-  description: string;
-  apiKeyName: string;
-  /** Placeholder shown in the API-key input. */
+
   apiKeyPlaceholder: string;
 }
-
 export const PROVIDERS: readonly ProviderConfig[] = [
   {
     id: 'claude',
-    label: 'Claude (Anthropic)',
-    description: 'Claude API — opis sceny, dobór dźwięków i klimatu',
-    apiKeyName: 'ANTHROPIC_API_KEY',
+    label: 'Claude',
     apiKeyPlaceholder: 'sk-ant-api03-…',
   },
   {
     id: 'codex',
-    label: 'Codex (OpenAI)',
-    description: 'OpenAI API — opis sceny i generowanie treści',
-    apiKeyName: 'OPENAI_API_KEY',
+    label: 'Codex',
     apiKeyPlaceholder: 'sk-…',
   },
   {
     id: 'gemini',
-    label: 'Gemini (Google)',
-    description: 'Google Gemini API — analiza obrazu i opis',
-    apiKeyName: 'GEMINI_API_KEY',
+    label: 'Gemini',
     apiKeyPlaceholder: 'AIza…',
   },
 ];

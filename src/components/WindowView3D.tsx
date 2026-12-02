@@ -7,11 +7,6 @@ interface WindowView3DProps {
   smoothing: number;
 }
 
-/**
- * React wrapper around the 3D apartment window (src/3d/rooms/WindowView.ts): the photo is
- * the view outside a floor-to-ceiling glazing, with dirty glass, rain drops and cloth
- * curtains. Can be switched to an immersive full-screen "window".
- */
 export function WindowView3D({ source, depthScale, smoothing }: WindowView3DProps) {
   const shellRef = useRef<HTMLDivElement | null>(null);
   const hostRef = useRef<HTMLDivElement | null>(null);

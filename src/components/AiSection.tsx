@@ -277,21 +277,7 @@ export function AiSection() {
 
       {/* AI #1 – depth estimation */}
       <article className="mb-10 rounded-2xl border border-border bg-surface/60 px-6 py-7 mobile:px-4">
-        <p className="pixel-note mb-1 text-[0.7rem] font-bold tracking-[0.18em] text-accent uppercase">
-          AI nr 1
-        </p>
-        <h3 className="mb-2 font-serif text-[1.6rem] leading-tight font-medium text-text">
-          Głębia (Depth Anything V2)
-        </h3>
-        <p className="pixel-note mb-1 text-[0.85rem] leading-[1.6] text-text-soft">
-          Dla każdego piksela ocenia, jak daleko jest od aparatu. Jasne miejsca są blisko, ciemne –
-          daleko. Z tej mapy da się potem pociąć zdjęcie na warstwy paralaksy.
-        </p>
-        <p className="pixel-note mb-6 text-[0.72rem] text-text-muted">
-          Model: {DEPTH_MODEL_INFO.name}, {DEPTH_MODEL_INFO.precision}, ok.{' '}
-          {DEPTH_MODEL_INFO.sizeMb} MB – pobierany przy pierwszym użyciu i liczony lokalnie w
-          przeglądarce (zdjęcie nigdzie nie jest wysyłane).
-        </p>
+
 
         {preview ? (
           <>
@@ -558,7 +544,7 @@ export function AiSection() {
             )}
           </>
         ) : (
-          <p className="pixel-note text-[0.75rem] text-text-muted">Najpierw wrzuć zdjęcie powyżej.</p>
+          null
         )}
       </article>
 
@@ -584,7 +570,6 @@ export function AiSection() {
                   }`}
                 >
                   <span className="block text-[1rem] font-semibold">{p.label}</span>
-                  <span className="pixel-note mt-1 block text-[0.72rem] text-text-muted">{p.description}</span>
                 </button>
               ))}
             </div>

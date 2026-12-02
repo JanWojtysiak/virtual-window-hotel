@@ -30,21 +30,17 @@ export function SettingsSection() {
   };
 
   return (
-    <section className="w-full px-(--page-gutter) py-16">
+    <section className="w-full px-(--page-gutter) py-16 flex flex-col gap-10 items-center">
       <p className="pixel-note mb-2.5 text-[0.75rem] font-bold tracking-[0.2em] text-accent uppercase">
         Ustawienia
       </p>
-      <h1 className="mb-10 font-serif text-[length:clamp(2rem,4.5vw,3.25rem)] leading-[1.1] font-medium text-text">
-        Twoja przestrzeń, Twoje zasady
-      </h1>
 
       <article className="max-w-4xl rounded-2xl border border-border bg-surface/60 px-6 py-7 mobile:px-4">
         <h2 className="mb-2 font-serif text-[1.6rem] leading-tight font-medium text-text">
           Sztuczna inteligencja
         </h2>
         <p className="pixel-note mb-6 text-[0.85rem] leading-[1.6] text-text-soft">
-          Dostawca i klucz API używane do opisu sceny w „Stwórz pokój”. Mapa głębi liczy się
-          lokalnie i klucza nie potrzebuje.
+          Twoj wirtualny kolega ci pomoze
         </p>
 
         <h3 className="mb-3 text-[0.95rem] font-semibold text-text">Dostawca</h3>

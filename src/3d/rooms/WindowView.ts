@@ -235,6 +235,9 @@ export function mountWindowView(
 
   const postFx = createPostFx(renderer, scene, camera, { animateGrain: !reducedMotion });
 
+  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const postFx = createPostFx(renderer, scene, camera, { animateGrain: !reducedMotion });
+
   const applyLighting = (): void => {
     const n = state.night;
     const wet = state.rain;
@@ -282,6 +285,7 @@ export function mountWindowView(
     const w = Math.max(host.clientWidth, 1);
     const h = Math.max(host.clientHeight, 1);
     renderer.setSize(w, h, false);
+    postFx.setSize(w, h);
     camera.aspect = w / h;
     const needH = WINDOW.OPENING_HEIGHT + 0.35;
     const needW = VISIBLE_WIDTH;
@@ -370,6 +374,18 @@ export function mountWindowView(
     camera.lookAt(eyeX * 0.3, LOOK_HEIGHT + (eyeY - VIEWER_HEIGHT) * 0.3, 0);
 
     glass.update(time, state.rain, state.wind, state.night);
+
+    if (envDirty) {
+      envDirty = false;
+      glass.object.visible = false;
+      probePos.set(0, VIEWER_HEIGHT, 1.2);
+      glass.setEnvironment(roomProbe.capture(scene, probePos));
+      frame.floor.visible = false;
+      probePos.set(0, mirrorHeight(VIEWER_HEIGHT, floorY), VIEWER_DISTANCE);
+      frame.setFloorReflection(floorProbe.capture(scene, probePos));
+      frame.floor.visible = true;
+      glass.object.visible = true;
+    }
 
     // Pass 1: only the outdoors, into a texture the glass shader refracts.
     camera.layers.set(OUTSIDE_LAYER);
