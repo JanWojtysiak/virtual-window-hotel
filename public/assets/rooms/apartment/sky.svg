@@ -1,16 +1,40 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080" viewBox="0 0 1920 1080">
-  <!-- Apartment layer 0 (sky): outside sky and clouds visible through the window opening. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="2880" height="1620" viewBox="-480 -270 2880 1620">
+  <!-- Apartment layer 0 (sky): extended outdoor sky, hidden high sun, and clouds visible through the window from any angle. -->
   <defs>
     <linearGradient id="outsideSky" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#5ea2e0"/>
-      <stop offset="1" stop-color="#d6ecf8"/>
+      <stop offset="0" stop-color="#3c86d4"/>
+      <stop offset="0.38" stop-color="#69aee6"/>
+      <stop offset="0.72" stop-color="#d6ecf8"/>
+      <stop offset="1" stop-color="#eaf5fb"/>
     </linearGradient>
+    <radialGradient id="highSun" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#fffbe0"/>
+      <stop offset="0.32" stop-color="#ffe999" stop-opacity="0.85"/>
+      <stop offset="1" stop-color="#ffe999" stop-opacity="0"/>
+    </radialGradient>
   </defs>
 
-  <!-- Extended wider than the window opening (620..1300, 110..670) for parallax headroom -->
-  <rect x="440" y="30" width="1040" height="720" fill="url(#outsideSky)"/>
-  <g>
-    <ellipse cx="780" cy="230" rx="110" ry="26" fill="#ffffff" opacity="0.88"/>
-    <ellipse cx="1150" cy="190" rx="90" ry="20" fill="#ffffff" opacity="0.85"/>
+  <rect x="-480" y="-270" width="2880" height="1620" fill="url(#outsideSky)"/>
+
+  <!-- High sun hidden above the window lintel (revealed when ducking down or leaning closer) -->
+  <circle cx="960" cy="18" r="190" fill="url(#highSun)"/>
+  <circle cx="960" cy="18" r="44" fill="#fff9d6"/>
+
+  <!-- Clouds spanning center + hidden left/right/top sky -->
+  <g fill="#ffffff" opacity="0.88">
+    <!-- Hidden left clouds -->
+    <ellipse cx="260" cy="210" rx="135" ry="30"/>
+    <ellipse cx="330" cy="188" rx="85" ry="26"/>
+    <ellipse cx="-110" cy="280" rx="150" ry="32"/>
+    <!-- Center clouds -->
+    <ellipse cx="780" cy="230" rx="110" ry="26"/>
+    <ellipse cx="1150" cy="190" rx="90" ry="20"/>
+    <!-- Hidden right clouds -->
+    <ellipse cx="1580" cy="225" rx="140" ry="28"/>
+    <ellipse cx="1660" cy="202" rx="80" ry="24"/>
+    <ellipse cx="2020" cy="270" rx="150" ry="30"/>
+    <!-- High clouds -->
+    <ellipse cx="590" cy="50" rx="120" ry="24" opacity="0.8"/>
+    <ellipse cx="1360" cy="40" rx="130" ry="24" opacity="0.8"/>
   </g>
 </svg>

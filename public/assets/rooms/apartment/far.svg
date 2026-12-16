@@ -1,15 +1,104 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080" viewBox="0 0 1920 1080">
-  <!-- Apartment layer 1 (far): outdoor hills, trees, and house visible through the window. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="2880" height="1620" viewBox="-480 -270 2880 1620">
+  <!-- Apartment layer 1 (far): extended outdoor countryside with hidden left windmill & red barn, right lake & church spire, and bottom garden yard. -->
+  <defs>
+    <linearGradient id="farRidge" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#8bb1a0"/>
+      <stop offset="1" stop-color="#6e987b"/>
+    </linearGradient>
+    <linearGradient id="meadow" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#7fa98a"/>
+      <stop offset="0.45" stop-color="#629368"/>
+      <stop offset="1" stop-color="#48754b"/>
+    </linearGradient>
+    <linearGradient id="lakeWater" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#5ca9d6"/>
+      <stop offset="1" stop-color="#2e7ca8"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Distant mountain/hill ridge spanning full bleed width -->
+  <path d="M-480 480 C -200 410, 60 440, 280 400 S 660 450, 940 430 S 1380 390, 1680 430 S 2120 400, 2400 460 L2400 1050 L-480 1050 Z" fill="url(#farRidge)"/>
+
+  <!-- Main rolling green hills & yard extending well below window sill -->
+  <path d="M-480 540 C -180 500, 140 530, 440 520 C 580 490, 720 470, 820 500 S 1060 460, 1480 505 C 1760 535, 2080 490, 2400 530 L2400 1080 L-480 1080 Z" fill="url(#meadow)"/>
+
+  <!-- HIDDEN LEFT LANDMARKS (revealed when leaning RIGHT or CLOSER) -->
   <g>
-    <path d="M440 525 C 580 490, 720 470, 820 500 S 1060 460, 1480 505 L1480 740 L440 740 Z" fill="#7fa98a"/>
+    <!-- Pine grove on left slope -->
+    <path d="M180 570 L215 470 L250 570 Z" fill="#2c5c34"/>
+    <path d="M235 585 L270 485 L305 585 Z" fill="#326939"/>
+    <path d="M445 580 L475 495 L505 580 Z" fill="#2f6336"/>
+
+    <!-- Wooden windmill tower (rotating sails animated in PixiJS at hub 380, 445) -->
+    <path d="M352 605 L364 452 L396 452 L408 605 Z" fill="#d9c6a5" stroke="#8a6c4c" stroke-width="2.5"/>
+    <path d="M358 452 Q 380 422 402 452 Z" fill="#8f4634"/>
+    <rect x="371" y="555" width="18" height="50" rx="9" fill="#5e3b24"/>
+    <rect x="372" y="492" width="16" height="22" rx="2" fill="#5f94b8" stroke="#f5efe4" stroke-width="2"/>
+
+    <!-- Cozy red barn further left -->
+    <rect x="55" y="535" width="115" height="90" fill="#b84437"/>
+    <path d="M44 535 L112 488 L181 535 Z" fill="#6b3428"/>
+    <rect x="92" y="570" width="40" height="55" fill="#7c2820" stroke="#f2e8d8" stroke-width="3"/>
+    <line x1="92" y1="570" x2="132" y2="625" stroke="#f2e8d8" stroke-width="2.5"/>
+    <line x1="132" y1="570" x2="92" y2="625" stroke="#f2e8d8" stroke-width="2.5"/>
+  </g>
+
+  <!-- CENTER LANDMARKS (visible straight through the window) -->
+  <g>
     <circle cx="700" cy="560" r="70" fill="#3f7a3c"/>
     <circle cx="780" cy="590" r="60" fill="#356a33"/>
     <circle cx="1200" cy="560" r="80" fill="#3a7036"/>
     <rect x="900" y="520" width="140" height="180" fill="#c9b8a4"/>
     <path d="M890 520 L970 470 L1050 520 Z" fill="#a0523d"/>
-    <!-- House windows & door for crisp detail -->
     <rect x="922" y="546" width="32" height="36" rx="3" fill="#689ec2" stroke="#f4efe6" stroke-width="3"/>
     <rect x="986" y="546" width="32" height="36" rx="3" fill="#689ec2" stroke="#f4efe6" stroke-width="3"/>
     <rect x="954" y="608" width="32" height="62" rx="3" fill="#7a4c32"/>
+  </g>
+
+  <!-- HIDDEN RIGHT LANDMARKS (revealed when leaning LEFT or CLOSER) -->
+  <g>
+    <!-- Distant church / village spire on right hilltop -->
+    <rect x="1715" y="425" width="44" height="115" fill="#dfd5c3"/>
+    <path d="M1710 425 L1737 345 L1764 425 Z" fill="#4f6072"/>
+    <circle cx="1737" cy="458" r="10" fill="#f7f2e4" stroke="#6c5d4c" stroke-width="2"/>
+
+    <!-- Shimmering lake (gliding sailboat animated in PixiJS around x=1435..1700, y=562) -->
+    <ellipse cx="1575" cy="590" rx="235" ry="48" fill="url(#lakeWater)"/>
+    <ellipse cx="1560" cy="580" rx="170" ry="12" fill="#a9dcf2" opacity="0.35"/>
+
+    <!-- Small stone arch bridge on right edge of lake -->
+    <path d="M1735 595 Q 1785 552 1835 595 L1835 618 L1812 618 Q 1785 588 1758 618 L1735 618 Z" fill="#b8afa0" stroke="#7d7466" stroke-width="2"/>
+
+    <!-- Cypress trees on the far right bank -->
+    <path d="M1880 465 C 1900 505, 1902 560, 1894 590 L1866 590 C 1858 560, 1860 505, 1880 465 Z" fill="#2d5b34"/>
+    <path d="M1940 480 C 1958 518, 1960 568, 1952 596 L1928 596 C 1920 568, 1922 518, 1940 480 Z" fill="#366c3d"/>
+  </g>
+
+  <!-- HIDDEN LOWER GARDEN YARD (revealed when raising head UP to look down over the window sill) -->
+  <g>
+    <rect x="260" y="705" width="1440" height="10" fill="#e6dfd0"/>
+    <rect x="260" y="732" width="1440" height="10" fill="#e6dfd0"/>
+    <g fill="#f0eadc">
+      <rect x="340" y="688" width="14" height="72" rx="3"/>
+      <rect x="460" y="688" width="14" height="72" rx="3"/>
+      <rect x="580" y="688" width="14" height="72" rx="3"/>
+      <rect x="700" y="688" width="14" height="72" rx="3"/>
+      <rect x="820" y="688" width="14" height="72" rx="3"/>
+      <rect x="940" y="688" width="14" height="72" rx="3"/>
+      <rect x="1060" y="688" width="14" height="72" rx="3"/>
+      <rect x="1180" y="688" width="14" height="72" rx="3"/>
+      <rect x="1300" y="688" width="14" height="72" rx="3"/>
+      <rect x="1420" y="688" width="14" height="72" rx="3"/>
+      <rect x="1540" y="688" width="14" height="72" rx="3"/>
+    </g>
+    <!-- Blooming garden bushes along the fence -->
+    <g fill="#387236">
+      <circle cx="640" cy="748" r="28"/><circle cx="675" cy="754" r="22"/>
+      <circle cx="1115" cy="750" r="26"/><circle cx="1150" cy="756" r="24"/>
+    </g>
+    <g fill="#e85d75">
+      <circle cx="635" cy="740" r="5"/><circle cx="660" cy="748" r="5"/>
+      <circle cx="1112" cy="742" r="5"/><circle cx="1142" cy="750" r="5"/>
+    </g>
   </g>
 </svg>

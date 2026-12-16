@@ -7,16 +7,26 @@ import { createPhotoRelief, type DepthMeshSource } from '../objects/PhotoRelief'
 import { createWindowFrame, GLAZING, loadWindowModel, WINDOW } from '../objects/WindowFrame';
 import { createWindowGlass } from '../objects/WindowGlass';
 import {
+  AdaptiveQualityController,
+  detectHardwareTier,
+  QUALITY_PRESETS,
+  type PostFxMode,
+  type QualityPreference,
+  type QualityTier,
+} from '../utils/quality';
+import {
   dayNight,
+  eyeDistanceFactor,
   fitVerticalFov,
   idleSway,
   introProgress,
   mirrorHeight,
   outdoorHalfExtents,
   outdoorPlaneScale,
+  smoothFactor,
 } from '../utils/windowView';
 
-import { createHeadTrackingSocket } from '../utils/headTrackingSocket';
+import { createHeadTrackingSocket } from '../../utils/headTrackingSocket';
 
 /** Camera layer with everything that is behind the glass (rendered into a texture first). */
 const OUTSIDE_LAYER = 1;
@@ -27,6 +37,11 @@ const VIEWER_DISTANCE = 4.6;
 const VIEWER_HEIGHT = 1.65 - WINDOW.OPENING_HEIGHT / 2;
 const VIEWER_RANGE_X = 0.8;
 const VIEWER_RANGE_Y = 0.25;
+/** Head distance range relative to VIEWER_DISTANCE (< 1 = leaning closer, > 1 = stepping back). */
+const MIN_Z_FACTOR = 0.68;
+const MAX_Z_FACTOR = 1.45;
+const HEAD_PAN_X_SENSITIVITY = 1.6;
+const HEAD_PAN_Y_SENSITIVITY = 1.3;
 /** Point the eye looks at (height relative to the opening centre). */
 const LOOK_HEIGHT = 0.15;
 /** How far behind the glazing the photo stands. */
@@ -50,8 +65,11 @@ export interface WindowViewOptions {
   wind: number;
   /** 0 = day, 1 = night (darker outside, lamp on, stronger reflections). */
   night: number;
+  /** Starting rendering quality preference (default `'auto'`). */
+  quality?: QualityPreference;
   onLayersPending?(pending: boolean): void;
   onContextChange?(ok: boolean): void;
+  onQualityChange?(effectiveTier: QualityTier): void;
 }
 
 export interface WindowViewHandle {
@@ -60,7 +78,32 @@ export interface WindowViewHandle {
   setRain(value: number): void;
   setWind(value: number): void;
   setNight(value: number): void;
+  setQuality(preference: QualityPreference): void;
+  /** Moves virtual viewer closer (positive delta) or farther (negative delta). */
+  stepCloser(delta: number): void;
+  /** Resets viewer distance to 1:1 and re-calibrates the webcam neutral eye distance. */
+  resetDepth(): void;
   dispose(): void;
+}
+
+/** Reads the WebGL renderer string when available, to spot weak/software GPUs early. */
+function readGpuRendererName(renderer: THREE.WebGLRenderer): string | undefined {
+  try {
+    const gl = renderer.getContext();
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    if (ext) {
+      return String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) ?? '');
+    }
+    return String(gl.getParameter(gl.RENDERER) ?? '');
+  } catch {
+    return undefined;
+  }
+}
+
+function effectiveTierFromDynamic(baseTier: QualityTier, postFx: PostFxMode, resScale: number): QualityTier {
+  if (postFx === 'direct' || resScale < 0.8) return 'low';
+  if (postFx === 'lite' || resScale < 0.95) return baseTier === 'high' ? 'medium' : baseTier;
+  return baseTier;
 }
 
 /** Average colour of the top strip of the photo – used as "sky" behind the relief. */
@@ -92,11 +135,24 @@ export function mountWindowView(
   options: WindowViewOptions,
 ): WindowViewHandle {
   const renderer = createRenderer({ alpha: false });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  const detectedTier = detectHardwareTier({
+    rendererName: readGpuRendererName(renderer),
+    hardwareConcurrency: navigator.hardwareConcurrency,
+    deviceMemory: (navigator as Navigator & { deviceMemory?: number }).deviceMemory,
+    isCoarsePointer: window.matchMedia('(pointer: coarse)').matches,
+  });
+
+  let qualityPref: QualityPreference = options.quality ?? 'auto';
+  let currentPreset = QUALITY_PRESETS[qualityPref === 'auto' ? detectedTier : qualityPref];
+  const adaptive = new AdaptiveQualityController(currentPreset.postFx);
+
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.NeutralToneMapping;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
+  // Static room & sun: bake the shadow map once instead of re-rendering it every single frame.
+  renderer.shadowMap.autoUpdate = false;
+  renderer.shadowMap.needsUpdate = true;
   renderer.domElement.style.display = 'block';
   renderer.domElement.style.width = '100%';
   renderer.domElement.style.height = '100%';
@@ -111,13 +167,19 @@ export function mountWindowView(
   /** True when the lighting changed and the environment maps have to be captured again. */
   let envDirty = true;
 
-  // --- Outside: the photo relief, far enough behind the wall to read as "out there". ---
+  // --- Outside: the photo relief, sized for the closest allowed head distance so leaning in
+  // + sideways never reveals empty edges behind the glazing. ---
+  const maxAniso = Math.min(
+    renderer.capabilities.getMaxAnisotropy(),
+    currentPreset.tier === 'low' ? 2 : 4,
+  );
   const relief = createPhotoRelief(source, {
     depthScale: options.depthScale,
     smoothing: options.smoothing,
     edgeThreshold: 3,
     showEdges: false,
-    maxAnisotropy: renderer.capabilities.getMaxAnisotropy(),
+    segments: currentPreset.reliefSegments,
+    maxAnisotropy: maxAniso,
     onLayersPending(pending) {
       if (!pending) envDirty = true;
       options.onLayersPending?.(pending);
@@ -126,7 +188,7 @@ export function mountWindowView(
   const extents = outdoorHalfExtents({
     openingWidth: WINDOW.OPENING_WIDTH,
     openingHeight: WINDOW.OPENING_HEIGHT,
-    viewerDistance: VIEWER_DISTANCE,
+    viewerDistance: VIEWER_DISTANCE * MIN_Z_FACTOR,
     viewerRangeX: VIEWER_RANGE_X,
     // The eye sits off the opening centre, so cover the larger of the two vertical reaches.
     viewerRangeY: Math.abs(VIEWER_HEIGHT) + VIEWER_RANGE_Y,
@@ -136,7 +198,7 @@ export function mountWindowView(
     relief.aspect,
     extents.halfWidth,
     extents.halfHeight,
-    1.08,
+    1.04,
   );
   relief.object.scale.setScalar(outdoorScale);
   relief.object.position.z = -OUTDOOR_DISTANCE;
@@ -147,7 +209,7 @@ export function mountWindowView(
   const sky = new THREE.Color();
 
   // --- Inside: floor, ceiling, side walls and the glazing profiles. ---
-  const frame = createWindowFrame(renderer.capabilities.getMaxAnisotropy());
+  const frame = createWindowFrame(maxAniso);
   scene.add(frame.object);
   let disposed = false;
   let model: THREE.Group | null = null;
@@ -156,11 +218,11 @@ export function mountWindowView(
     model = m;
     frame.profiles.visible = false;
     scene.add(m);
+    renderer.shadowMap.needsUpdate = true;
+    envDirty = true;
   });
 
   // --- Glass: refraction pass input + physical reflections. ---
-  // The glass leans outwards like an observation-deck facade: bottom edge at GLASS_Z on the
-  // floor, top edge under the ceiling further out.
   const glass = createWindowGlass(WINDOW.OPENING_WIDTH, GLAZING.slantHeight);
   glass.object.position.z = WINDOW.GLASS_Z - GLAZING.centerSetback;
   glass.object.rotation.x = -WINDOW.TILT;
@@ -170,12 +232,11 @@ export function mountWindowView(
     minFilter: THREE.LinearMipmapLinearFilter,
     magFilter: THREE.LinearFilter,
     colorSpace: THREE.SRGBColorSpace,
+    stencilBuffer: false,
   });
   glass.setSceneTexture(outsideTarget.texture);
 
-  // --- Lights: low sun through the glazing (long mullion shadows across the floor), the
-  // glazing itself as a big area light with the colour of the sky (fades into the room),
-  // a faint fill, and the LED lines of the frame. ---
+  // --- Lights: low sun through the glazing, big sky area light, fill, and frame LEDs. ---
   RectAreaLightUniformsLib.init();
   const floorY = -WINDOW.OPENING_HEIGHT / 2;
   const hemi = new THREE.HemisphereLight(0xfff6ea, 0x8f8a84, 0.3);
@@ -184,7 +245,7 @@ export function mountWindowView(
   sun.position.set(-3.2, 3.6, -6);
   sun.target.position.set(0.6, floorY, 1.8);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(2048, 2048);
+  sun.shadow.mapSize.set(currentPreset.shadowMapSize, currentPreset.shadowMapSize);
   sun.shadow.camera.left = -7;
   sun.shadow.camera.right = 7;
   sun.shadow.camera.top = 7;
@@ -197,18 +258,15 @@ export function mountWindowView(
   scene.add(sun, sun.target);
   const skyLight = new THREE.RectAreaLight(0xffffff, 1, WINDOW.OPENING_WIDTH, GLAZING.slantHeight);
   skyLight.position.set(0, 0, WINDOW.GLASS_Z - GLAZING.centerSetback + 0.12);
-  // Emits along local -z: turn it to face the room, leaning like the glass.
   skyLight.rotation.set(WINDOW.TILT, Math.PI, 0);
   scene.add(skyLight);
   const moonColor = new THREE.Color(0x8fa6d8);
   const sunColor = new THREE.Color(0xfff1dc);
   const white = new THREE.Color(0xffffff);
 
-  // --- Captured environment: the room seen from its middle lights every material and is
-  // reflected by the glass; the room seen from the viewer's eye mirrored under the floor
-  // is the reflection in the polished stone. ---
-  const roomProbe = createEnvironmentProbe(renderer, 128, [OUTSIDE_LAYER]);
-  const floorProbe = createEnvironmentProbe(renderer, 256, [OUTSIDE_LAYER]);
+  // --- Captured environment probes (sized to hardware tier). ---
+  const roomProbe = createEnvironmentProbe(renderer, currentPreset.roomProbeSize, [OUTSIDE_LAYER]);
+  const floorProbe = createEnvironmentProbe(renderer, currentPreset.floorProbeSize, [OUTSIDE_LAYER]);
   const roomProbePosition = new THREE.Vector3(0, 0, 2.4);
   const floorProbePosition = new THREE.Vector3(
     0,
@@ -217,8 +275,6 @@ export function mountWindowView(
   );
   scene.environmentIntensity = 0;
   const captureEnvironment = (): void => {
-    // The glass shader works in screen space, so the probes look at the outdoors directly.
-    // The previous capture must not light the new one (no feedback).
     const intensity = scene.environmentIntensity;
     scene.environmentIntensity = 0;
     glass.object.visible = false;
@@ -233,7 +289,11 @@ export function mountWindowView(
     frame.setFloorReflection(floorReflection);
   };
 
-  const postFx = createPostFx(renderer, scene, camera, { animateGrain: !reducedMotion });
+  const postFx = createPostFx(renderer, scene, camera, {
+    animateGrain: !reducedMotion,
+    mode: currentPreset.postFx,
+    samples: currentPreset.msaaSamples,
+  });
 
   const applyLighting = (): void => {
     const n = state.night;
@@ -248,9 +308,6 @@ export function mountWindowView(
     hemi.intensity = dayNight(0.5, 0.06, n);
     sun.intensity = dayNight(3, 0.3, n) * (1 - wet * 0.6);
     sun.color.copy(sunColor).lerp(moonColor, n);
-    // Daylight from the whole sky: its colour, washed out, weaker under rain clouds.
-    // Kept low: an area light also mirrors in the polished floor as a flat bright sheet,
-    // which would hide the captured reflection of the skyline and the mullions.
     skyLight.color.copy(daySky).lerp(white, 0.55).lerp(moonColor, n);
     skyLight.intensity = dayNight(0.7, 0.12, n) * (1 - wet * 0.3);
     scene.environmentIntensity = dayNight(1, 0.8, n);
@@ -269,37 +326,71 @@ export function mountWindowView(
   const onContextRestored = (): void => {
     relief.reupload();
     glass.reupload();
+    renderer.shadowMap.needsUpdate = true;
     envDirty = true;
     options.onContextChange?.(true);
   };
   canvas.addEventListener('webglcontextlost', onContextLost);
   canvas.addEventListener('webglcontextrestored', onContextRestored);
 
-  // --- Size: the glazing fills the view, with a thin strip of floor and ceiling; the glass
-  // wall continues past the screen edges. Portrait screens crop the sides even more.
+  // --- Camera FOV anchored to the glazing opening for true off-axis head-distance perspective. ---
+  const needH = WINDOW.OPENING_HEIGHT + 0.35;
+  const needW = VISIBLE_WIDTH;
+  let currentZ = 1.0;
+  let targetZ = 1.0;
+  let lastFov = -1;
+
+  const updateCameraFov = (zFactor: number): void => {
+    const headDist = VIEWER_DISTANCE * zFactor;
+    const nextFov = THREE.MathUtils.radToDeg(fitVerticalFov(needW, needH, headDist, camera.aspect));
+    if (Math.abs(nextFov - lastFov) > 1e-3) {
+      camera.fov = nextFov;
+      camera.updateProjectionMatrix();
+      lastFov = nextFov;
+    }
+  };
+
+  let lastReportedTier: QualityTier | null = null;
+  const notifyQuality = (): void => {
+    const dyn = qualityPref === 'auto' ? adaptive.settings : null;
+    const tier = dyn
+      ? effectiveTierFromDynamic(currentPreset.tier, dyn.postFx, dyn.resolutionScale)
+      : currentPreset.tier;
+    if (tier !== lastReportedTier) {
+      lastReportedTier = tier;
+      options.onQualityChange?.(tier);
+    }
+  };
+
+  // --- Size & dynamic resolution scaling. ---
   const bufferSize = new THREE.Vector2();
-  const resize = (): void => {
+  const applyResolution = (): void => {
     const w = Math.max(host.clientWidth, 1);
     const h = Math.max(host.clientHeight, 1);
+    const basePr = Math.min(window.devicePixelRatio, currentPreset.maxPixelRatio);
+    const resScale = qualityPref === 'auto' ? adaptive.settings.resolutionScale : 1;
+    const targetPr = Math.max(0.65, basePr * resScale);
+
+    renderer.setPixelRatio(targetPr);
     renderer.setSize(w, h, false);
-    postFx.setSize(w, h);
     camera.aspect = w / h;
-    const needH = WINDOW.OPENING_HEIGHT + 0.35;
-    const needW = VISIBLE_WIDTH;
-    camera.fov = THREE.MathUtils.radToDeg(
-      fitVerticalFov(needW, needH, VIEWER_DISTANCE, camera.aspect),
-    );
-    camera.updateProjectionMatrix();
+    lastFov = -1;
+    updateCameraFov(currentZ);
+
     renderer.getDrawingBufferSize(bufferSize);
-    outsideTarget.setSize(bufferSize.x, bufferSize.y);
+    const outW = Math.max(1, Math.round(bufferSize.x * currentPreset.outsideScale));
+    const outH = Math.max(1, Math.round(bufferSize.y * currentPreset.outsideScale));
+    outsideTarget.setSize(outW, outH);
+    // gl_FragCoord in WindowGlass is in main drawing-buffer pixels.
     glass.setResolution(bufferSize.x, bufferSize.y);
     postFx.setSize(w, h);
   };
-  const resizeObserver = new ResizeObserver(resize);
+  const resizeObserver = new ResizeObserver(applyResolution);
   resizeObserver.observe(host);
-  resize();
+  applyResolution();
+  notifyQuality();
 
-  // --- Viewer: pointer position moves the head; idle → slow sway. ---
+  // --- Viewer: pointer / webcam head tracking (x, y, z) with FPS-independent smoothing. ---
   const timer = new THREE.Timer();
   const target = new THREE.Vector2(0, 0);
   const current = new THREE.Vector2(0, 0);
@@ -307,6 +398,19 @@ export function mountWindowView(
   let pointerInside = false;
   let headDetected = false;
   let lastHeadTime = -Infinity;
+  let baselineEyeDist: number | null = null;
+
+  const clampZ = (z: number): number => Math.max(MIN_Z_FACTOR, Math.min(MAX_Z_FACTOR, z));
+  const stepCloser = (delta: number): void => {
+    targetZ = clampZ(targetZ - delta);
+    lastPointerTime = timer.getElapsed();
+  };
+  const resetDepth = (): void => {
+    baselineEyeDist = null;
+    targetZ = 1.0;
+    lastPointerTime = timer.getElapsed();
+  };
+
   const onPointerMove = (e: PointerEvent): void => {
     if (headDetected) return;
     const rect = host.getBoundingClientRect();
@@ -321,18 +425,66 @@ export function mountWindowView(
     pointerInside = false;
     if (!headDetected) target.set(0, 0);
   };
+  const onWheel = (e: WheelEvent): void => {
+    // Only intercept wheel in fullscreen/immersive mode so normal page scroll is never trapped.
+    if (!document.fullscreenElement && !host.closest('.fixed.inset-0')) return;
+    if (e.deltaY === 0) return;
+    e.preventDefault();
+    stepCloser(-Math.sign(e.deltaY) * 0.08);
+  };
+  const onKeyDown = (e: KeyboardEvent): void => {
+    if ((e.code === 'Digit0' || e.code === 'Numpad0') && (pointerInside || document.fullscreenElement)) {
+      resetDepth();
+    }
+  };
   host.addEventListener('pointermove', onPointerMove);
   host.addEventListener('pointerleave', onPointerLeave);
+  host.addEventListener('wheel', onWheel, { passive: false });
+  window.addEventListener('keydown', onKeyDown);
 
   const headTracking = createHeadTrackingSocket((msg) => {
     if (msg.detected) {
-      target.set(msg.x, msg.y);
+      target.set(
+        Math.max(-1, Math.min(1, msg.x * HEAD_PAN_X_SENSITIVITY)),
+        Math.max(-1, Math.min(1, msg.y * HEAD_PAN_Y_SENSITIVITY)),
+      );
+      if (typeof msg.eyeDist === 'number' && msg.eyeDist > 10) {
+        if (baselineEyeDist === null) baselineEyeDist = msg.eyeDist;
+        targetZ = eyeDistanceFactor(
+          msg.eyeDist,
+          baselineEyeDist,
+          0.04,
+          0.85,
+          MIN_Z_FACTOR,
+          MAX_Z_FACTOR,
+        );
+      }
       headDetected = true;
       lastHeadTime = timer.getElapsed();
     } else {
       headDetected = false;
     }
   });
+
+  // --- Pause GPU rendering when scrolled off-screen or when the browser tab is hidden. ---
+  let inViewport = true;
+  let pageVisible = !document.hidden;
+  let wasPaused = false;
+  const intersectionObserver =
+    typeof IntersectionObserver !== 'undefined'
+      ? new IntersectionObserver(
+          (entries) => {
+            inViewport = entries.some((entry) => entry.isIntersecting);
+          },
+          { threshold: 0.01 },
+        )
+      : null;
+  intersectionObserver?.observe(host);
+
+  const onVisibilityChange = (): void => {
+    pageVisible = !document.hidden;
+  };
+  document.addEventListener('visibilitychange', onVisibilityChange);
 
   // Fade in from black together with the intro walk.
   canvas.style.opacity = '0';
@@ -343,11 +495,27 @@ export function mountWindowView(
 
   let envCountdown = 0;
   renderer.setAnimationLoop((now) => {
+    if (!inViewport || !pageVisible) {
+      wasPaused = true;
+      return;
+    }
+
     timer.update(now);
+    const dt = wasPaused ? 1 / 60 : timer.getDelta();
+    wasPaused = false;
     const time = timer.getElapsed();
 
-    // Capturing six views and filtering them is not free: do it only after the lighting
-    // changed, and not on every frame of a slider drag.
+    // Adaptive FPS governor in `auto` mode.
+    if (qualityPref === 'auto') {
+      const nextDyn = adaptive.recordFrame(dt);
+      if (nextDyn) {
+        postFx.setMode(nextDyn.postFx);
+        applyResolution();
+        notifyQuality();
+      }
+    }
+
+    // Capturing six views and filtering them is not free: do it only after lighting changed.
     if (envCountdown > 0) envCountdown--;
     if (envDirty && envCountdown === 0) {
       envDirty = false;
@@ -361,23 +529,30 @@ export function mountWindowView(
     if (idle && !reducedMotion) {
       const sway = idleSway(time);
       target.set(sway.x, sway.y);
+      targetZ = 1.0;
     }
-    current.lerp(target, idle ? 0.02 : 0.06);
+
+    const alpha = smoothFactor(dt, idle ? 1.5 : 6.0);
+    current.lerp(target, alpha);
+    currentZ += (targetZ - currentZ) * alpha;
+
     const intro = reducedMotion ? 1 : introProgress(time, INTRO_DURATION);
-    // Moving the head right shows more of the left side of the outdoors, like a real window.
+    // Moving the head right shows more of the left side of the outdoors; leaning closer
+    // lowers headDist and widens FOV anchored to the glazing opening (true window perspective).
+    const headDist = VIEWER_DISTANCE * currentZ;
     const eyeX = current.x * VIEWER_RANGE_X;
     const eyeY = VIEWER_HEIGHT - current.y * VIEWER_RANGE_Y;
-    camera.position.set(eyeX, eyeY, VIEWER_DISTANCE + (1 - intro) * INTRO_PULLBACK);
+    camera.position.set(eyeX, eyeY, headDist + (1 - intro) * INTRO_PULLBACK);
     camera.lookAt(eyeX * 0.3, LOOK_HEIGHT + (eyeY - VIEWER_HEIGHT) * 0.3, 0);
+    updateCameraFov(currentZ);
 
     glass.update(time, state.rain, state.wind, state.night);
 
-    // Pass 1: only the outdoors, into a texture the glass shader refracts.
+    // Pass 1: only the outdoors, into the scaled texture the glass shader refracts.
     camera.layers.set(OUTSIDE_LAYER);
     renderer.setRenderTarget(outsideTarget);
     renderer.render(scene, camera);
-    // Pass 2: the room, through the camera finish. The glass covers the opening, so the
-    // outdoors is not drawn again.
+    // Pass 2: the room, through postFx (or direct render on low tier).
     camera.layers.set(0);
     renderer.setRenderTarget(null);
     postFx.render(time);
@@ -397,16 +572,30 @@ export function mountWindowView(
       state = { ...state, night: value };
       applyLighting();
     },
+    setQuality(preference) {
+      qualityPref = preference;
+      currentPreset = QUALITY_PRESETS[preference === 'auto' ? detectedTier : preference];
+      adaptive.reset(currentPreset.postFx);
+      postFx.setMode(currentPreset.postFx);
+      applyResolution();
+      notifyQuality();
+    },
+    stepCloser,
+    resetDepth,
     dispose() {
       disposed = true;
       headTracking.dispose();
       cancelAnimationFrame(fadeIn);
       renderer.setAnimationLoop(null);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      intersectionObserver?.disconnect();
       canvas.removeEventListener('webglcontextlost', onContextLost);
       canvas.removeEventListener('webglcontextrestored', onContextRestored);
       resizeObserver.disconnect();
       host.removeEventListener('pointermove', onPointerMove);
       host.removeEventListener('pointerleave', onPointerLeave);
+      host.removeEventListener('wheel', onWheel);
+      window.removeEventListener('keydown', onKeyDown);
       relief.dispose();
       frame.dispose();
       glass.dispose();

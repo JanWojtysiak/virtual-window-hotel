@@ -1,5 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080" viewBox="0 0 1920 1080">
-  <!-- Garden layer 2 (mid): lawn, gravel path, fountain, mid-ground trees, and flower beds. (Fountain water & butterflies are animated in PixiJS.) -->
+<svg xmlns="http://www.w3.org/2000/svg" width="2880" height="1620" viewBox="-480 -270 2880 1620">
+  <!-- Garden layer 2 (mid): extended lawn, fountain, hidden left gazebo, hidden right koi pond & arched bridge, trees, and flower beds. -->
   <defs>
     <linearGradient id="lawn" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0" stop-color="#8cc06a"/>
@@ -12,6 +12,10 @@
     <linearGradient id="water" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0" stop-color="#bfe3f2"/>
       <stop offset="1" stop-color="#5fa3c4"/>
+    </linearGradient>
+    <linearGradient id="pondWater" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#7bc9de"/>
+      <stop offset="1" stop-color="#357a99"/>
     </linearGradient>
     <filter id="leafNoise">
       <feTurbulence type="fractalNoise" baseFrequency="0.035" numOctaves="3" seed="4"/>
@@ -49,35 +53,84 @@
     </g>
   </defs>
 
-  <!-- Lawn -->
-  <path d="M0 640 C 400 615, 1500 615, 1920 640 L1920 1080 L0 1080 Z" fill="url(#lawn)" filter="url(#grassNoise)"/>
+  <!-- Extended lawn covering full bleed -480..2400 and down to y=1350 -->
+  <path d="M-480 645 C 120 615, 1800 615, 2400 645 L2400 1350 L-480 1350 Z" fill="url(#lawn)" filter="url(#grassNoise)"/>
   <g fill="#ffffff" opacity="0.05">
-    <path d="M300 640 L520 640 L240 1080 L-60 1080 Z"/>
-    <path d="M740 640 L900 640 L860 1080 L600 1080 Z"/>
-    <path d="M1180 640 L1360 640 L1700 1080 L1420 1080 Z"/>
+    <path d="M300 640 L520 640 L240 1350 L-160 1350 Z"/>
+    <path d="M740 640 L900 640 L860 1350 L540 1350 Z"/>
+    <path d="M1180 640 L1360 640 L1760 1350 L1420 1350 Z"/>
   </g>
 
   <!-- Gravel path converging to the fountain -->
-  <path d="M900 660 L1020 660 L1260 1080 L660 1080 Z" fill="url(#path)"/>
+  <path d="M900 660 L1020 660 L1340 1350 L580 1350 Z" fill="url(#path)"/>
   <ellipse cx="960" cy="740" rx="230" ry="50" fill="url(#path)"/>
 
-  <!-- Fountain basin -->
+  <!-- Fountain basin (water jets & ripples animated in PixiJS) -->
   <ellipse cx="960" cy="740" rx="170" ry="36" fill="#cfc8b8"/>
   <ellipse cx="960" cy="736" rx="150" ry="28" fill="url(#water)"/>
   <rect x="948" y="650" width="24" height="88" fill="#d6cfbf"/>
   <ellipse cx="960" cy="660" rx="50" ry="12" fill="#ddd6c6"/>
 
+  <!-- HIDDEN LEFT: Wooden garden gazebo / pergola (revealed when leaning RIGHT or CLOSER) -->
+  <g transform="translate(-170 790)">
+    <ellipse cx="0" cy="14" rx="145" ry="24" fill="#2f5a28" opacity="0.35"/>
+    <rect x="-115" y="-12" width="230" height="20" rx="4" fill="#d4c7b0"/>
+    <rect x="-98" y="-145" width="12" height="135" fill="#f3ede0"/>
+    <rect x="-34" y="-145" width="10" height="135" fill="#e5decb"/>
+    <rect x="24" y="-145" width="10" height="135" fill="#e5decb"/>
+    <rect x="86" y="-145" width="12" height="135" fill="#f3ede0"/>
+    <rect x="-98" y="-44" width="196" height="6" fill="#ebe3d3"/>
+    <path d="M-128 -142 L0 -215 L128 -142 Z" fill="#8f533c"/>
+    <path d="M-132 -142 L132 -142 L124 -132 L-124 -132 Z" fill="#f5f0e4"/>
+    <circle cx="0" cy="-220" r="8" fill="#d9a648"/>
+  </g>
+
+  <!-- HIDDEN RIGHT: Koi pond with lily pads & arched wooden footbridge (revealed when leaning LEFT or CLOSER) -->
+  <g>
+    <ellipse cx="2130" cy="835" rx="220" ry="58" fill="#a89e8c"/>
+    <ellipse cx="2130" cy="835" rx="202" ry="48" fill="url(#pondWater)"/>
+    <!-- Lily pads & pink lotus -->
+    <ellipse cx="2045" cy="842" rx="22" ry="9" fill="#469648"/>
+    <ellipse cx="2210" cy="828" rx="20" ry="8" fill="#4ca14e"/>
+    <circle cx="2046" cy="838" r="6" fill="#ff8fb1"/>
+    <!-- Arched wooden footbridge spanning the pond -->
+    <path d="M1965 815 Q 2130 735 2295 815 L2295 832 Q 2130 756 1965 832 Z" fill="#9c663b"/>
+    <path d="M1975 782 Q 2130 704 2285 782" stroke="#b57a4a" stroke-width="6" fill="none"/>
+    <g stroke="#7d4e2a" stroke-width="5">
+      <line x1="2015" y1="766" x2="2015" y2="808"/>
+      <line x1="2072" y1="747" x2="2072" y2="790"/>
+      <line x1="2130" y1="742" x2="2130" y2="782"/>
+      <line x1="2188" y1="747" x2="2188" y2="790"/>
+      <line x1="2245" y1="766" x2="2245" y2="808"/>
+    </g>
+  </g>
+
   <!-- Mid-ground trees -->
+  <use href="#tree" transform="translate(-370 770) scale(1.15)"/>
   <use href="#tree" transform="translate(330 760) scale(1.1)"/>
   <use href="#tree" transform="translate(1580 770) scale(1.2)"/>
   <use href="#cypress" transform="translate(650 700) scale(0.9)"/>
   <use href="#cypress" transform="translate(1270 700) scale(0.9)"/>
+  <use href="#cypress" transform="translate(1855 715) scale(0.95)"/>
   <ellipse cx="330" cy="765" rx="120" ry="18" fill="#2f5a28" opacity="0.4"/>
   <ellipse cx="1580" cy="775" rx="130" ry="18" fill="#2f5a28" opacity="0.4"/>
 
   <!-- Flower beds -->
+  <use href="#flowers" transform="translate(-220 870) scale(1.4)"/>
   <use href="#flowers" transform="translate(700 820) scale(1.3)"/>
   <use href="#flowers" transform="translate(1230 830) scale(1.3)"/>
   <use href="#flowers" transform="translate(180 920) scale(1.6)"/>
   <use href="#flowers" transform="translate(1760 930) scale(1.6)"/>
+
+  <!-- Garden bench grounded firmly on the lawn with contact shadow -->
+  <g transform="translate(1410 855)">
+    <ellipse cx="0" cy="30" rx="102" ry="12" fill="#2f5a28" opacity="0.38"/>
+    <rect x="-80" y="-58" width="8" height="88" rx="2" fill="#2e2e32"/>
+    <rect x="72" y="-58" width="8" height="88" rx="2" fill="#2e2e32"/>
+    <rect x="-90" y="-60" width="180" height="12" rx="3" fill="#9a6a46"/>
+    <rect x="-90" y="-42" width="180" height="12" rx="3" fill="#8a5a3a"/>
+    <rect x="-94" y="-22" width="188" height="14" rx="3" fill="#7a4c30"/>
+    <rect x="-86" y="-26" width="10" height="18" rx="2" fill="#3a3a3f"/>
+    <rect x="76" y="-26" width="10" height="18" rx="2" fill="#3a3a3f"/>
+  </g>
 </svg>

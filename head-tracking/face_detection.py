@@ -1,5 +1,5 @@
 import cv2 as cv
-import numpy as np
+from head_depth import HeadDepthEstimator
 from websocket import send_to_browser, start_ws_server
 
 
@@ -19,6 +19,7 @@ detector = cv.FaceDetectorYN.create(
 
 cap = cv.VideoCapture(0)
 start_ws_server()
+depth_estimator = HeadDepthEstimator()
 
 # Odczytywanie kamerki
 
@@ -35,22 +36,42 @@ while True:
         x, y, w, h = face[:4].astype(int)
         right_eye = (int(face[4]), int(face[5]))
         left_eye = (int(face[6]), int(face[7]))
-        mid_x = int((face[4] + face[6]) / 2)
-        mid_y = int((face[5] + face[7]) / 2)
-        norm_x = (mid_x / size[0]) * 2.0 - 1.0
-        norm_y = (mid_y / size[1]) * 2.0 - 1.0
-        send_to_browser({"detected": True, "x": norm_x, "y": norm_y})
-        eye_dist_px = float(np.hypot(face[6] - face[4], face[7] - face[5]))
+        nose = (int(face[8]), int(face[9]))
+        right_mouth = (int(face[10]), int(face[11]))
+        left_mouth = (int(face[12]), int(face[13]))
+
+        mid_x_f = float((face[4] + face[6]) * 0.5)
+        mid_y_f = float((face[5] + face[7]) * 0.5)
+        mid_x = int(mid_x_f)
+        mid_y = int(mid_y_f)
+        norm_x = (mid_x_f / size[0]) * 2.0 - 1.0
+        norm_y = (mid_y_f / size[1]) * 2.0 - 1.0
+
+        estimate = depth_estimator.update(face)
+        send_to_browser(
+            {
+                "detected": True,
+                "x": norm_x,
+                "y": norm_y,
+                "eyeDist": estimate.eye_dist,
+            }
+        )
+
         cv.rectangle(frame, (x, y), (x + w, y + h), (0, 255, 0), 2)
         cv.circle(frame, right_eye, 4, (255, 0, 0), -1)
         cv.circle(frame, left_eye, 4, (255, 0, 0), -1)
+        cv.circle(frame, nose, 4, (0, 255, 0), -1)
+        cv.circle(frame, right_mouth, 3, (255, 255, 0), -1)
+        cv.circle(frame, left_mouth, 3, (255, 255, 0), -1)
         cv.circle(frame, (mid_x, mid_y), 5, (0, 0, 255), -1)
+
+        lock_tag = " [Z-LOCK]" if estimate.frozen else ""
         cv.putText(
             frame,
-            f"srodek=({mid_x},{mid_y}) odleglosc={eye_dist_px:.1f}px",
+            f"srodek=({mid_x},{mid_y}) Z={estimate.eye_dist:.1f}px (raw={estimate.raw_eye_dist:.1f}){lock_tag}",
             (10, 30),
             cv.FONT_HERSHEY_SIMPLEX,
-            0.7,
+            0.55,
             (0, 255, 255),
             2,
         )

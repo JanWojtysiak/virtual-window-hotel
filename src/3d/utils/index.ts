@@ -4,3 +4,4 @@ export * from './depthEdges';
 export * from './reliefLayers';
 export * from './windowView';
 export * from './smudgeMap';
+export * from './quality';

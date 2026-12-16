@@ -1,5 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080" viewBox="0 0 1920 1080">
-  <!-- City layer 2 (mid): mid-distance towers. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="2880" height="1620" viewBox="-480 -270 2880 1620">
+  <!-- City layer 2 (mid): extended mid-distance towers + hidden right Ferris wheel support base (wheel animated in PixiJS at 2100, 565). -->
   <defs>
     <linearGradient id="midTower" x1="0" y1="0" x2="1" y2="0">
       <stop offset="0" stop-color="#2e2a44"/>
@@ -24,18 +24,34 @@
   </defs>
 
   <g>
-    <rect x="60" y="440" width="220" height="480" fill="url(#midTower)"/>
-    <rect x="70" y="460" width="200" height="460" fill="url(#winsMid)"/>
-    <rect x="330" y="360" width="180" height="560" fill="url(#glass)"/>
-    <rect x="330" y="360" width="180" height="560" fill="url(#glassBands)"/>
-    <rect x="1120" y="300" width="200" height="620" fill="url(#glass)"/>
-    <rect x="1120" y="300" width="200" height="620" fill="url(#glassBands)"/>
+    <!-- HIDDEN LEFT mid-distance towers -->
+    <rect x="-440" y="390" width="200" height="660" fill="url(#midTower)"/>
+    <rect x="-430" y="410" width="180" height="600" fill="url(#winsMidB)"/>
+    <rect x="-200" y="330" width="190" height="720" fill="url(#glass)"/>
+    <rect x="-200" y="330" width="190" height="720" fill="url(#glassBands)"/>
+
+    <!-- Center mid-distance towers -->
+    <rect x="60" y="440" width="220" height="610" fill="url(#midTower)"/>
+    <rect x="70" y="460" width="200" height="550" fill="url(#winsMid)"/>
+    <rect x="330" y="360" width="180" height="690" fill="url(#glass)"/>
+    <rect x="330" y="360" width="180" height="690" fill="url(#glassBands)"/>
+    <rect x="1120" y="300" width="200" height="750" fill="url(#glass)"/>
+    <rect x="1120" y="300" width="200" height="750" fill="url(#glassBands)"/>
     <path d="M1120 300 L1220 230 L1320 300 Z" fill="#2c2944"/>
     <rect x="1218" y="160" width="4" height="72" fill="#2c2944"/>
     <circle cx="1220" cy="158" r="5" fill="#ff4d4d"/>
-    <rect x="1380" y="420" width="240" height="500" fill="url(#midTower)"/>
-    <rect x="1390" y="440" width="220" height="480" fill="url(#winsMidB)"/>
-    <rect x="1680" y="380" width="200" height="540" fill="url(#midTower)"/>
-    <rect x="1690" y="400" width="180" height="520" fill="url(#winsMid)"/>
+    <rect x="1380" y="420" width="240" height="630" fill="url(#midTower)"/>
+    <rect x="1390" y="440" width="220" height="570" fill="url(#winsMidB)"/>
+    <rect x="1680" y="380" width="200" height="670" fill="url(#midTower)"/>
+    <rect x="1690" y="400" width="180" height="610" fill="url(#winsMid)"/>
+
+    <!-- HIDDEN RIGHT: Ferris wheel A-frame support tower (rotating wheel at 2100, 565) & edge skyscraper -->
+    <g stroke="#2a273e" stroke-width="10" stroke-linecap="round">
+      <line x1="2100" y1="565" x2="2010" y2="910"/>
+      <line x1="2100" y1="565" x2="2190" y2="910"/>
+      <line x1="2045" y1="775" x2="2155" y2="775" stroke-width="6"/>
+    </g>
+    <rect x="2250" y="350" width="180" height="700" fill="url(#midTower)"/>
+    <rect x="2262" y="370" width="156" height="630" fill="url(#winsMidB)"/>
   </g>
 </svg>

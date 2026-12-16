@@ -1,5 +1,5 @@
 export type HeadMessage =
-  | { detected: true; x: number; y: number }
+  | { detected: true; x: number; y: number; eyeDist?: number }
   | { detected: false };
 
 export function createHeadTrackingSocket(

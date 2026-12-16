@@ -118,3 +118,28 @@ export function idleSway(time: number): { x: number; y: number } {
     y: Math.sin(time * 0.13 + 0.7) * 0.35,
   };
 }
+
+/**
+ * Converts webcam inter-eye pixel distance into a normalized physical viewer distance factor
+ * (`< 1` when leaning closer to the screen, `> 1` when leaning back), with deadzone and clamp.
+ */
+export function eyeDistanceFactor(
+  eyeDist: number,
+  baselineEyeDist: number,
+  deadzone = 0.04,
+  sensitivity = 0.85,
+  minZ = 0.68,
+  maxZ = 1.45,
+): number {
+  if (eyeDist <= 0 || baselineEyeDist <= 0) return 1;
+  const delta = baselineEyeDist / eyeDist - 1;
+  if (Math.abs(delta) <= deadzone) return 1;
+  const adjusted = delta - Math.sign(delta) * deadzone;
+  return Math.max(minZ, Math.min(maxZ, 1 + adjusted * sensitivity));
+}
+
+/** Frame-rate independent exponential smoothing factor in [0, 1]. */
+export function smoothFactor(dtSeconds: number, rate: number): number {
+  const dt = Math.max(0, Math.min(0.1, dtSeconds));
+  return 1 - Math.exp(-rate * dt);
+}

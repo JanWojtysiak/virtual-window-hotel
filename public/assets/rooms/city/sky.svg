@@ -1,10 +1,12 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080" viewBox="0 0 1920 1080">
-  <!-- City layer 0 (sky): sky with setting sun and soft clouds. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="2880" height="1620" viewBox="-480 -270 2880 1620">
+  <!-- City layer 0 (sky): extended sunset sky with hidden high evening stars, setting sun, and soft dusk clouds. -->
   <defs>
     <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#1d2350"/>
-      <stop offset="0.45" stop-color="#7a4a7e"/>
-      <stop offset="0.75" stop-color="#e3826a"/>
+      <stop offset="0" stop-color="#0d1130"/>
+      <stop offset="0.18" stop-color="#1d2350"/>
+      <stop offset="0.52" stop-color="#7a4a7e"/>
+      <stop offset="0.74" stop-color="#e3826a"/>
+      <stop offset="0.92" stop-color="#f7c07a"/>
       <stop offset="1" stop-color="#f7c07a"/>
     </linearGradient>
     <radialGradient id="sunGlow" cx="0.5" cy="0.5" r="0.5">
@@ -15,12 +17,25 @@
     <filter id="haze"><feGaussianBlur stdDeviation="2.5"/></filter>
   </defs>
 
-  <rect width="1920" height="1080" fill="url(#sky)"/>
+  <rect x="-480" y="-270" width="2880" height="1620" fill="url(#sky)"/>
+
+  <!-- Subtle twilight stars & crescent moon high in the upper sky (revealed when ducking down) -->
+  <g fill="#fff8e0" opacity="0.75">
+    <circle cx="-180" cy="-120" r="2.5"/><circle cx="140" cy="-150" r="2"/>
+    <circle cx="480" cy="-95" r="2.2"/><circle cx="890" cy="-140" r="2.5"/>
+    <circle cx="1280" cy="-110" r="2"/><circle cx="1640" cy="-160" r="2.6"/>
+    <circle cx="2040" cy="-105" r="2.2"/><circle cx="2260" cy="-145" r="2"/>
+    <path d="M1610 -60 A 28 28 0 1 0 1636 -24 A 22 22 0 1 1 1610 -60 Z" opacity="0.9"/>
+  </g>
+
   <circle cx="560" cy="560" r="320" fill="url(#sunGlow)"/>
   <circle cx="560" cy="560" r="48" fill="#ffe7b6"/>
+
   <g fill="#f3a0a0" opacity="0.35" filter="url(#haze)">
-    <ellipse cx="1300" cy="250" rx="260" ry="14"/>
+    <ellipse cx="-200" cy="270" rx="240" ry="13"/>
     <ellipse cx="400" cy="320" rx="220" ry="10"/>
+    <ellipse cx="1300" cy="250" rx="260" ry="14"/>
     <ellipse cx="1600" cy="380" rx="200" ry="12"/>
+    <ellipse cx="2150" cy="290" rx="250" ry="14"/>
   </g>
 </svg>

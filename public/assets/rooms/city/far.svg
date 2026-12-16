@@ -1,5 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080" viewBox="0 0 1920 1080">
-  <!-- City layer 1 (far): distant hazy skyline. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="2880" height="1620" viewBox="-480 -270 2880 1620">
+  <!-- City layer 1 (far): extended distant hazy skyline with hidden left suspension bridge and hidden right clock tower. -->
   <defs>
     <linearGradient id="farTower" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0" stop-color="#5a4a6e"/>
@@ -12,9 +12,28 @@
   </defs>
 
   <g filter="url(#haze)">
-    <path fill="url(#farTower)" d="M0 920 V480 H90 V420 H160 V500 H230 V380 H300 V460 H380 V520 H470 V400 H520 V340 H560 V400 H620 V480 H720 V430 H800 V520 H880 V360 H960 V300 H990 V360 H1040 V470 H1130 V420 H1220 V500 H1300 V390 H1380 V450 H1460 V350 H1540 V470 H1640 V410 H1720 V500 H1820 V440 H1920 V920 Z"/>
+    <!-- HIDDEN LEFT: Distant suspension bridge towers & cables -->
+    <g stroke="#5a4a6e" fill="none">
+      <rect x="-340" y="340" width="22" height="620" fill="#5a4a6e" stroke="none"/>
+      <rect x="-120" y="365" width="20" height="595" fill="#5a4a6e" stroke="none"/>
+      <path d="M-480 480 Q -410 410 -329 355 Q -220 510 -110 380 Q -20 470 40 520" stroke-width="5"/>
+      <line x1="-340" y1="420" x2="-318" y2="420" stroke-width="6"/>
+      <line x1="-120" y1="440" x2="-100" y2="440" stroke-width="6"/>
+    </g>
+
+    <!-- Extended continuous skyline spanning -480..2400 down to y=1060 -->
+    <path fill="url(#farTower)" d="M-480 1060 V510 H-410 V450 H-350 V520 H-260 V470 H-180 V530 H-80 V440 H0 V480 H90 V420 H160 V500 H230 V380 H300 V460 H380 V520 H470 V400 H520 V340 H560 V400 H620 V480 H720 V430 H800 V520 H880 V360 H960 V300 H990 V360 H1040 V470 H1130 V420 H1220 V500 H1300 V390 H1380 V450 H1460 V350 H1540 V470 H1640 V410 H1720 V500 H1820 V440 H1920 V490 H2010 V410 H2110 V460 H2230 V390 H2320 V470 H2400 V1060 Z"/>
+
+    <!-- HIDDEN RIGHT: Illuminated clock tower silhouette -->
+    <rect x="2140" y="295" width="66" height="665" fill="url(#farTower)"/>
+    <path d="M2134 295 L2173 220 L2212 295 Z" fill="#4f4062"/>
+    <circle cx="2173" cy="342" r="21" fill="#ffe2a3" opacity="0.88"/>
+
+    <!-- Lit distant window grids -->
+    <rect x="-70" y="455" width="60" height="460" fill="url(#winsFar)"/>
     <rect x="230" y="380" width="70" height="540" fill="url(#winsFar)"/>
     <rect x="880" y="360" width="160" height="560" fill="url(#winsFar)"/>
     <rect x="1460" y="350" width="80" height="570" fill="url(#winsFar)"/>
+    <rect x="2020" y="425" width="80" height="490" fill="url(#winsFar)"/>
   </g>
 </svg>

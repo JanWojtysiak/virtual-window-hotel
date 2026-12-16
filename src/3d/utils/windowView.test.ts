@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   dayNight,
+  eyeDistanceFactor,
   fitVerticalFov,
   idleSway,
   introProgress,
@@ -9,6 +10,7 @@ import {
   mullionPositions,
   outdoorHalfExtents,
   outdoorPlaneScale,
+  smoothFactor,
 } from './windowView';
 import { generateSmudgeMap } from './smudgeMap';
 
@@ -150,5 +152,31 @@ describe('mirrorHeight', () => {
   it('keeps points on the plane in place and is its own inverse', () => {
     expect(mirrorHeight(-2.1, -2.1)).toBeCloseTo(-2.1);
     expect(mirrorHeight(mirrorHeight(0.7, -2.1), -2.1)).toBeCloseTo(0.7);
+  });
+});
+
+describe('eyeDistanceFactor', () => {
+  it('returns 1 inside the deadzone or on invalid inputs', () => {
+    expect(eyeDistanceFactor(60, 60)).toBe(1);
+    expect(eyeDistanceFactor(61, 60)).toBe(1);
+    expect(eyeDistanceFactor(0, 60)).toBe(1);
+  });
+
+  it('decreases (< 1) when leaning closer and increases (> 1) when stepping back', () => {
+    expect(eyeDistanceFactor(90, 60)).toBeLessThan(1);
+    expect(eyeDistanceFactor(40, 60)).toBeGreaterThan(1);
+  });
+
+  it('clamps extreme distances into [minZ, maxZ]', () => {
+    expect(eyeDistanceFactor(300, 60, 0.04, 0.85, 0.68, 1.45)).toBeCloseTo(0.68);
+    expect(eyeDistanceFactor(10, 60, 0.04, 0.85, 0.68, 1.45)).toBeCloseTo(1.45);
+  });
+});
+
+describe('smoothFactor', () => {
+  it('is 0 when dt is 0 and approaches 1 for larger dt', () => {
+    expect(smoothFactor(0, 8)).toBe(0);
+    expect(smoothFactor(1 / 60, 8)).toBeGreaterThan(0);
+    expect(smoothFactor(1 / 30, 8)).toBeGreaterThan(smoothFactor(1 / 60, 8));
   });
 });

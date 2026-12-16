@@ -1,22 +1,32 @@
 import { Application, Assets, Container, Graphics, Sprite, Texture } from 'pixi.js';
-import { coverScale, parallaxCoverScale } from '../../utils/cover';
+import { coverScale } from '../../utils/cover';
 import type { SceneView } from '../views';
-import { InputManager, MIN_ZOOM } from './InputManager';
+import { InputManager } from './InputManager';
+import {
+  BLEED_X,
+  BLEED_Y,
+  projectLayer,
+  requiredSceneScale,
+  SCENE_HEIGHT,
+  SCENE_WIDTH,
+} from './perspective';
 import { attachSceneAnimations } from './SceneAnimations';
 
 /** Background shown behind the picture (and while it loads). */
 const SKY_COLOR = 0x87ceeb;
 
-/** Canonical SVG scene dimensions used across all layers and animations. */
-const SCENE_WIDTH = 1920;
-const SCENE_HEIGHT = 1080;
-
-/** SVG is rasterized at this multiple of its size, so it stays sharp on big / HiDPI screens. */
+/**
+ * SVG rasterization resolution:
+ * - Standard 1920×1080 layers rasterize at 2× (3840×2160 <= 4096).
+ * - Extended-bleed 2880×1620 layers rasterize at 1.4× (4032×2268 <= 4096) to stay safely
+ *   within 4096 WebGL texture limits on all GPUs while staying crisp on HiDPI screens.
+ */
 const SVG_RESOLUTION = 2;
+const BLEED_SVG_RESOLUTION = 1.4;
 
-/** Maximum horizontal and vertical parallax travel (in screen pixels) for a `depth = 1` layer. */
-const MAX_OFFSET_X = 72;
-const MAX_OFFSET_Y = 38;
+/** Maximum virtual head travel relative to viewport size. */
+const MAX_EYE_X_FRACTION = 0.24;
+const MAX_EYE_Y_FRACTION = 0.14;
 
 export interface WindowStageHandle {
   (): void;
@@ -28,15 +38,14 @@ export interface WindowStageHandle {
 interface LoadedLayer {
   container: Container;
   depth: number;
-  baseScale: number;
 }
 
 /** Loads a single SVG path as a texture, or returns null when the file is missing/broken. */
-async function loadTexture(relativePath: string): Promise<Texture | null> {
+async function loadTexture(relativePath: string, resolution: number): Promise<Texture | null> {
   try {
     return await Assets.load<Texture>({
       src: import.meta.env.BASE_URL + relativePath,
-      data: { resolution: SVG_RESOLUTION },
+      data: { resolution },
     });
   } catch (error) {
     console.warn(`Missing scene image "${relativePath}", showing a placeholder.`, error);
@@ -54,8 +63,9 @@ function createPlaceholder(): Graphics {
 }
 
 /**
- * Mounts a full-size PixiJS canvas into `host` showing the multi-layer 2D scene with parallax,
- * zoom, and live animations. Returns a cleanup function (with zoom helper methods).
+ * Mounts a full-size PixiJS canvas into `host` showing the multi-layer 2D virtual window with
+ * off-axis perspective projection and live animations. Returns a cleanup function with
+ * depth/perspective helper methods.
  */
 export function mountWindowStage(host: HTMLElement, scene: SceneView): WindowStageHandle {
   const app = new Application();
@@ -74,22 +84,35 @@ export function mountWindowStage(host: HTMLElement, scene: SceneView): WindowSta
     ready = true;
     host.appendChild(app.canvas);
 
-    const textures = await Promise.all(scene.layers.map((layer) => loadTexture(layer.image)));
+    const textures = await Promise.all(
+      scene.layers.map((layer) =>
+        loadTexture(layer.image, layer.bleed ? BLEED_SVG_RESOLUTION : SVG_RESOLUTION),
+      ),
+    );
     if (disposed) return;
 
-    // Multi-layer 2D parallax when all layer files loaded cleanly
+    // Multi-layer 2D off-axis virtual window when all layer files loaded cleanly
     if (textures.length > 0 && textures.every((t): t is Texture => t !== null)) {
       const layers: LoadedLayer[] = textures.map((texture, index) => {
+        const spec = scene.layers[index];
         const container = new Container();
+        // Pivot around canonical scene center so perspective scaling and offsets are centered.
+        container.pivot.set(SCENE_WIDTH / 2, SCENE_HEIGHT / 2);
+
         const sprite = new Sprite(texture);
-        sprite.width = SCENE_WIDTH;
-        sprite.height = SCENE_HEIGHT;
+        if (spec.bleed) {
+          sprite.position.set(-BLEED_X, -BLEED_Y);
+          sprite.width = SCENE_WIDTH + BLEED_X * 2;
+          sprite.height = SCENE_HEIGHT + BLEED_Y * 2;
+        } else {
+          sprite.width = SCENE_WIDTH;
+          sprite.height = SCENE_HEIGHT;
+        }
         container.addChild(sprite);
         app.stage.addChild(container);
         return {
           container,
-          depth: scene.layers[index].depth,
-          baseScale: 1,
+          depth: spec.depth,
         };
       });
 
@@ -98,20 +121,15 @@ export function mountWindowStage(host: HTMLElement, scene: SceneView): WindowSta
         layers.map((l) => l.container),
       );
 
+      let sceneScale = 1;
+      let maxEyeX = 0;
+      let maxEyeY = 0;
+
       const fitToScreen = (): void => {
         const { width, height } = app.screen;
-        const uniformScale =
-          parallaxCoverScale(
-            SCENE_WIDTH,
-            SCENE_HEIGHT,
-            width,
-            height,
-            MAX_OFFSET_X,
-            MAX_OFFSET_Y,
-          ) / MIN_ZOOM;
-        for (const layer of layers) {
-          layer.baseScale = uniformScale;
-        }
+        maxEyeX = width * MAX_EYE_X_FRACTION;
+        maxEyeY = height * MAX_EYE_Y_FRACTION;
+        sceneScale = requiredSceneScale(width, height, maxEyeX, maxEyeY, scene.layers);
       };
 
       fitToScreen();
@@ -120,27 +138,27 @@ export function mountWindowStage(host: HTMLElement, scene: SceneView): WindowSta
       app.ticker.add((ticker) => {
         const dt = ticker.deltaMS / 1000;
         const viewer = input.update(dt);
-        if (!reducedMotion) {
-          updateAnimations(dt);
-        }
         const { width, height } = app.screen;
 
         for (const layer of layers) {
-          const scale = layer.baseScale * viewer.zoom;
-          layer.container.scale.set(scale);
-          const centeredX = (width - SCENE_WIDTH * scale) / 2;
-          const centeredY = (height - SCENE_HEIGHT * scale) / 2;
-          layer.container.position.set(
-            centeredX - viewer.x * MAX_OFFSET_X * layer.depth * viewer.zoom,
-            centeredY - viewer.y * MAX_OFFSET_Y * layer.depth * viewer.zoom,
+          const { scale, offsetX, offsetY } = projectLayer(
+            viewer,
+            layer.depth,
+            sceneScale,
+            maxEyeX,
+            maxEyeY,
           );
+          layer.container.scale.set(scale);
+          layer.container.position.set(width / 2 + offsetX, height / 2 + offsetY);
         }
+
+        updateAnimations(reducedMotion ? 0 : dt, viewer, maxEyeX, maxEyeY, sceneScale);
       });
       return;
     }
 
     // Fallback to flat single SVG picture or placeholder
-    const fallbackTexture = await loadTexture(scene.image);
+    const fallbackTexture = await loadTexture(scene.image, SVG_RESOLUTION);
     if (disposed) return;
     const picture = fallbackTexture ? new Sprite(fallbackTexture) : createPlaceholder();
     app.stage.addChild(picture);
@@ -150,17 +168,19 @@ export function mountWindowStage(host: HTMLElement, scene: SceneView): WindowSta
     let baseScale = 1;
     const fitToScreen = (): void => {
       const { width, height } = app.screen;
-      baseScale = coverScale(imageWidth, imageHeight, width, height) / MIN_ZOOM;
+      baseScale = coverScale(imageWidth, imageHeight, width, height);
     };
     fitToScreen();
     app.renderer.on('resize', fitToScreen);
 
     app.ticker.add((ticker) => {
-      const viewer = input.update(ticker.deltaMS / 1000);
+      input.update(ticker.deltaMS / 1000);
       const { width, height } = app.screen;
-      const scale = baseScale * viewer.zoom;
-      picture.scale.set(scale);
-      picture.position.set((width - imageWidth * scale) / 2, (height - imageHeight * scale) / 2);
+      picture.scale.set(baseScale);
+      picture.position.set(
+        (width - imageWidth * baseScale) / 2,
+        (height - imageHeight * baseScale) / 2,
+      );
     });
   }
 
@@ -175,8 +195,8 @@ export function mountWindowStage(host: HTMLElement, scene: SceneView): WindowSta
   };
 
   return Object.assign(cleanup, {
-    zoomIn: () => input.zoomBy(0.2),
-    zoomOut: () => input.zoomBy(-0.2),
-    resetZoom: () => input.resetZoom(),
+    zoomIn: () => input.stepCloser(0.15),
+    zoomOut: () => input.stepCloser(-0.15),
+    resetZoom: () => input.resetDepth(),
   });
 }

@@ -1,11 +1,28 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { mountWindowView, type DepthMeshSource, type WindowViewHandle } from '../3d';
+import {
+  mountWindowView,
+  type DepthMeshSource,
+  type QualityPreference,
+  type QualityTier,
+  type WindowViewHandle,
+} from '../3d';
 
 interface WindowView3DProps {
   source: DepthMeshSource;
   depthScale: number;
   smoothing: number;
 }
+
+const QUALITY_CYCLE: readonly QualityPreference[] = ['auto', 'high', 'medium', 'low'];
+
+const TIER_LABELS: Record<QualityTier, string> = {
+  high: 'Wysoka',
+  medium: 'Średnia',
+  low: 'Niska',
+};
+
+const TOP_BTN_CLASSES =
+  'flex cursor-pointer items-center gap-1.5 rounded-full bg-bg-deep/70 px-3.5 py-2 text-[0.8rem] font-semibold text-text backdrop-blur transition-colors hover:bg-bg-deep/90 hover:text-accent';
 
 export function WindowView3D({ source, depthScale, smoothing }: WindowView3DProps) {
   const shellRef = useRef<HTMLDivElement | null>(null);
@@ -14,14 +31,16 @@ export function WindowView3D({ source, depthScale, smoothing }: WindowView3DProp
   const [rain, setRain] = useState(0.5);
   const [wind, setWind] = useState(0.3);
   const [night, setNight] = useState(0);
-  const initial = useRef({ depthScale, smoothing, rain, wind, night });
+  const [quality, setQuality] = useState<QualityPreference>('auto');
+  const [effectiveTier, setEffectiveTier] = useState<QualityTier>('medium');
+  const initial = useRef({ depthScale, smoothing, rain, wind, night, quality });
   const [layersPending, setLayersPending] = useState(false);
   const [contextLost, setContextLost] = useState(false);
   const [immersive, setImmersive] = useState(false);
 
   useEffect(() => {
-    initial.current = { depthScale, smoothing, rain, wind, night };
-  }, [depthScale, smoothing, rain, wind, night]);
+    initial.current = { depthScale, smoothing, rain, wind, night, quality };
+  }, [depthScale, smoothing, rain, wind, night, quality]);
 
   useEffect(() => {
     const host = hostRef.current;
@@ -30,6 +49,7 @@ export function WindowView3D({ source, depthScale, smoothing }: WindowView3DProp
       ...initial.current,
       onLayersPending: setLayersPending,
       onContextChange: (ok) => setContextLost(!ok),
+      onQualityChange: setEffectiveTier,
     });
     handleRef.current = handle;
     return () => {
@@ -43,6 +63,14 @@ export function WindowView3D({ source, depthScale, smoothing }: WindowView3DProp
   useEffect(() => handleRef.current?.setRain(rain), [rain]);
   useEffect(() => handleRef.current?.setWind(wind), [wind]);
   useEffect(() => handleRef.current?.setNight(night), [night]);
+  useEffect(() => handleRef.current?.setQuality(quality), [quality]);
+
+  const cycleQuality = useCallback(() => {
+    setQuality((curr) => {
+      const idx = QUALITY_CYCLE.indexOf(curr);
+      return QUALITY_CYCLE[(idx + 1) % QUALITY_CYCLE.length];
+    });
+  }, []);
 
   // iPhone Safari has no element fullscreen – the fixed overlay alone covers the page there.
   const enterImmersive = useCallback(() => {
@@ -72,6 +100,9 @@ export function WindowView3D({ source, depthScale, smoothing }: WindowView3DProp
       document.removeEventListener('fullscreenchange', onFullscreenChange);
     };
   }, [immersive, exitImmersive]);
+
+  const qualityLabel =
+    quality === 'auto' ? `Auto (${TIER_LABELS[effectiveTier]})` : TIER_LABELS[quality];
 
   const sliders = [
     ['Deszcz', rain, setRain],
@@ -115,14 +146,34 @@ export function WindowView3D({ source, depthScale, smoothing }: WindowView3DProp
         }
       >
         <div ref={hostRef} className="h-full w-full cursor-move touch-none" />
-        <button
-          type="button"
-          onClick={immersive ? exitImmersive : enterImmersive}
-          className="absolute top-3 right-3 flex cursor-pointer items-center gap-2 rounded-full bg-bg-deep/70 px-4 py-2 text-[0.8rem] font-semibold text-text backdrop-blur transition-colors hover:bg-bg-deep/90 hover:text-accent"
-        >
-          {immersive ? <CollapseIcon /> : <ExpandIcon />}
-          {immersive ? 'Zamknij (Esc)' : 'Pełny ekran'}
-        </button>
+        <div className="absolute top-3 right-3 flex flex-wrap items-center justify-end gap-2">
+          <button
+            type="button"
+            onClick={() => handleRef.current?.resetDepth()}
+            className={TOP_BTN_CLASSES}
+            title="Kalibruj odległość 1:1 (klawisz 0)"
+            aria-label="Resetuj i skalibruj odległość widoku 3D"
+          >
+            1:1
+          </button>
+          <button
+            type="button"
+            onClick={cycleQuality}
+            className={TOP_BTN_CLASSES}
+            title="Zmień profil jakości 3D (Auto dopasowuje się do FPS)"
+            aria-label={`Jakość renderowania 3D: ${qualityLabel}`}
+          >
+            Jakość: {qualityLabel}
+          </button>
+          <button
+            type="button"
+            onClick={immersive ? exitImmersive : enterImmersive}
+            className={TOP_BTN_CLASSES}
+          >
+            {immersive ? <CollapseIcon /> : <ExpandIcon />}
+            {immersive ? 'Zamknij (Esc)' : 'Pełny ekran'}
+          </button>
+        </div>
         {layersPending && (
           <span
             role="status"

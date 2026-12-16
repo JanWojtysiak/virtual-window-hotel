@@ -1,5 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080" viewBox="0 0 1920 1080">
-  <!-- Garden layer 1 (far): distant hills with atmospheric haze and distant treeline. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="2880" height="1620" viewBox="-480 -270 2880 1620">
+  <!-- Garden layer 1 (far): extended distant hills, hidden left stone watchtower, hidden right hillside manor/orangery, and treeline. -->
   <defs>
     <linearGradient id="hillFar" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0" stop-color="#9db8c9"/>
@@ -36,12 +36,37 @@
     </g>
   </defs>
 
-  <!-- Distant hills extended lower (to y=760) so vertical parallax never leaves a gap above the lawn -->
-  <path d="M0 520 C 200 430, 380 450, 560 480 S 900 400, 1150 450 S 1600 410, 1920 470 L1920 760 L0 760 Z" fill="url(#hillFar)" filter="url(#haze)"/>
-  <path d="M0 580 C 260 520, 500 560, 760 540 S 1260 500, 1500 545 S 1800 530, 1920 540 L1920 760 L0 760 Z" fill="url(#hillMid)"/>
+  <!-- Distant hills extended across -480..2400 and down to y=940 so vertical parallax never leaves a gap -->
+  <path d="M-480 490 C -310 380, -140 420, 0 520 C 200 430, 380 450, 560 480 S 900 400, 1150 450 S 1600 410, 1920 470 C 2090 420, 2250 390, 2400 460 L2400 940 L-480 940 Z" fill="url(#hillFar)" filter="url(#haze)"/>
 
-  <!-- Distant treeline -->
+  <!-- HIDDEN LEFT: old stone watchtower on the distant hilltop (revealed when leaning RIGHT or CLOSER) -->
+  <g transform="translate(-210 475)" opacity="0.88">
+    <rect x="-26" y="-120" width="52" height="140" fill="#b7b4aa"/>
+    <rect x="-32" y="-134" width="64" height="16" fill="#9e9b91"/>
+    <rect x="-32" y="-146" width="12" height="12" fill="#9e9b91"/>
+    <rect x="-6" y="-146" width="12" height="12" fill="#9e9b91"/>
+    <rect x="20" y="-146" width="12" height="12" fill="#9e9b91"/>
+    <rect x="-7" y="-92" width="14" height="24" rx="7" fill="#5e6870"/>
+  </g>
+
+  <!-- HIDDEN RIGHT: glasshouse / hilltop orangery (revealed when leaning LEFT or CLOSER) -->
+  <g transform="translate(2120 515)" opacity="0.9">
+    <rect x="-78" y="-56" width="156" height="72" fill="#e8e1d2"/>
+    <path d="M-84 -56 Q 0 -116 84 -56 Z" fill="#c4e0ec" stroke="#7c8f99" stroke-width="3"/>
+    <rect x="-62" y="-44" width="28" height="44" rx="14" fill="#9cc3d4"/>
+    <rect x="-14" y="-44" width="28" height="44" rx="14" fill="#9cc3d4"/>
+    <rect x="34" y="-44" width="28" height="44" rx="14" fill="#9cc3d4"/>
+  </g>
+
+  <!-- Mid-distance green hills -->
+  <path d="M-480 570 C -260 510, -100 540, 0 580 C 260 520, 500 560, 760 540 S 1260 500, 1500 545 S 1800 530, 1920 540 C 2100 515, 2260 530, 2400 560 L2400 940 L-480 940 Z" fill="url(#hillMid)"/>
+
+  <!-- Distant treeline spanning full bleed width -->
   <g opacity="0.9">
+    <use href="#cypress" transform="translate(-340 650) scale(0.6)"/>
+    <use href="#tree" transform="translate(-240 645) scale(0.55)"/>
+    <use href="#tree" transform="translate(-100 650) scale(0.5)"/>
+    <use href="#cypress" transform="translate(20 650) scale(0.55)"/>
     <use href="#tree" transform="translate(140 640) scale(0.55)"/>
     <use href="#tree" transform="translate(260 650) scale(0.45)"/>
     <use href="#cypress" transform="translate(360 650) scale(0.6)"/>
@@ -51,5 +76,8 @@
     <use href="#tree" transform="translate(1520 650) scale(0.6)"/>
     <use href="#tree" transform="translate(1680 645) scale(0.5)"/>
     <use href="#cypress" transform="translate(1780 650) scale(0.65)"/>
+    <use href="#tree" transform="translate(1940 648) scale(0.55)"/>
+    <use href="#cypress" transform="translate(2040 650) scale(0.6)"/>
+    <use href="#tree" transform="translate(2240 645) scale(0.55)"/>
   </g>
 </svg>

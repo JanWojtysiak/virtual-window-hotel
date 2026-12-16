@@ -1,9 +1,10 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080" viewBox="0 0 1920 1080">
-  <!-- Garden layer 0 (sky): sky gradient, sun, and soft clouds. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="2880" height="1620" viewBox="-480 -270 2880 1620">
+  <!-- Garden layer 0 (sky): extended sky gradient, sun, and soft clouds across full bleed area. -->
   <defs>
     <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#3f86d4"/>
-      <stop offset="0.55" stop-color="#9ccbf0"/>
+      <stop offset="0" stop-color="#2c70bf"/>
+      <stop offset="0.22" stop-color="#3f86d4"/>
+      <stop offset="0.62" stop-color="#9ccbf0"/>
       <stop offset="1" stop-color="#e4f2fa"/>
     </linearGradient>
     <radialGradient id="sun" cx="0.5" cy="0.5" r="0.5">
@@ -16,13 +17,22 @@
     </filter>
   </defs>
 
-  <rect width="1920" height="1080" fill="url(#sky)"/>
+  <rect x="-480" y="-270" width="2880" height="1620" fill="url(#sky)"/>
   <circle cx="1480" cy="200" r="220" fill="url(#sun)"/>
   <g fill="#ffffff" opacity="0.85" filter="url(#soft)">
+    <!-- Hidden left & high clouds -->
+    <ellipse cx="-200" cy="140" rx="210" ry="42"/>
+    <ellipse cx="-110" cy="110" rx="125" ry="45"/>
+    <ellipse cx="640" cy="-70" rx="220" ry="38"/>
+    <ellipse cx="1820" cy="-40" rx="200" ry="36"/>
+    <!-- Center clouds -->
     <ellipse cx="380" cy="190" rx="200" ry="45"/>
     <ellipse cx="470" cy="160" rx="120" ry="50"/>
     <ellipse cx="1050" cy="120" rx="240" ry="40"/>
     <ellipse cx="1140" cy="95" rx="120" ry="40"/>
     <ellipse cx="1700" cy="320" rx="180" ry="30"/>
+    <!-- Hidden right clouds -->
+    <ellipse cx="2120" cy="175" rx="220" ry="44"/>
+    <ellipse cx="2200" cy="148" rx="120" ry="42"/>
   </g>
 </svg>

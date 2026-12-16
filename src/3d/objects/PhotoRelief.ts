@@ -2,9 +2,8 @@ import * as THREE from 'three';
 import type { ReliefLayers } from '../utils/reliefLayers';
 import { DepthGridBuilder } from '../workers/DepthGridBuilder';
 
-/** Plane resolution: SEGMENTS × SEGMENTS quads, (SEGMENTS + 1)² vertices. */
-const SEGMENTS = 256;
-const GRID = SEGMENTS + 1;
+/** Default plane resolution: SEGMENTS × SEGMENTS quads, (SEGMENTS + 1)² vertices. */
+const DEFAULT_SEGMENTS = 256;
 
 export interface DepthMeshSource {
   /** The original photo (used as the colour texture). */
@@ -24,6 +23,8 @@ export interface PhotoReliefOptions {
   edgeThreshold: number;
   /** Debug: paint discarded triangles red instead of removing them. */
   showEdges: boolean;
+  /** Mesh grid resolution (`segments × segments` quads per layer, default 256). */
+  segments?: number;
   /** Renderer's max anisotropy (sharper photo at grazing angles). */
   maxAnisotropy?: number;
   /** True while new layers are computed in the worker. */
@@ -47,22 +48,24 @@ export interface PhotoRelief {
 
 // Shared by the front relief and the background layer: displaces the plane by a depth
 // texture that has exactly one texel per vertex.
-const vertexShader = /* glsl */ `
-  uniform sampler2D uDepth;
-  uniform float uDepthScale;
-  varying vec2 vUv;
-  varying float vDepth;
+function buildVertexShader(segments: number, grid: number): string {
+  return /* glsl */ `
+    uniform sampler2D uDepth;
+    uniform float uDepthScale;
+    varying vec2 vUv;
+    varying float vDepth;
 
-  void main() {
-    vUv = uv;
-    // Map uv 0..1 onto texel centres.
-    vec2 tc = uv * (${SEGMENTS}.0 / ${GRID}.0) + 0.5 / ${GRID}.0;
-    float d = texture2D(uDepth, tc).r;
-    vDepth = d;
-    vec3 displaced = position + vec3(0.0, 0.0, (d - 0.5) * uDepthScale);
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(displaced, 1.0);
-  }
-`;
+    void main() {
+      vUv = uv;
+      // Map uv 0..1 onto texel centres.
+      vec2 tc = uv * (${segments}.0 / ${grid}.0) + 0.5 / ${grid}.0;
+      float d = texture2D(uDepth, tc).r;
+      vDepth = d;
+      vec3 displaced = position + vec3(0.0, 0.0, (d - 0.5) * uDepthScale);
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(displaced, 1.0);
+    }
+  `;
+}
 
 const frontFragmentShader = /* glsl */ `
   uniform sampler2D uImage;
@@ -121,40 +124,45 @@ const backgroundFragmentShader = /* glsl */ `
   }
 `;
 
-/** Draws the photo into a `GRID × GRID` RGBA array (row 0 = top), the same grid as the depth. */
-function sampleImageColors(image: TexImageSource): Uint8ClampedArray {
+/** Draws the photo into a `grid × grid` RGBA array (row 0 = top), the same grid as the depth. */
+function sampleImageColors(image: TexImageSource, grid: number): Uint8ClampedArray {
   const canvas = document.createElement('canvas');
-  canvas.width = GRID;
-  canvas.height = GRID;
+  canvas.width = grid;
+  canvas.height = grid;
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
-  if (!ctx) return new Uint8ClampedArray(GRID * GRID * 4).fill(128);
+  if (!ctx) return new Uint8ClampedArray(grid * grid * 4).fill(128);
   if (image instanceof ImageData) {
     const tmp = document.createElement('canvas');
     tmp.width = image.width;
     tmp.height = image.height;
     tmp.getContext('2d')?.putImageData(image, 0, 0);
-    ctx.drawImage(tmp, 0, 0, GRID, GRID);
+    ctx.drawImage(tmp, 0, 0, grid, grid);
   } else {
-    ctx.drawImage(image, 0, 0, GRID, GRID);
+    ctx.drawImage(image, 0, 0, grid, grid);
   }
-  return ctx.getImageData(0, 0, GRID, GRID).data;
+  return ctx.getImageData(0, 0, grid, grid).data;
 }
 
 /** Copies a row-major grid (row 0 = top) into a texture buffer with row 0 = bottom (uv.y = 0). */
-function copyFlipped(src: ArrayLike<number>, dst: Float32Array | Uint8Array, channels: number) {
-  const row = GRID * channels;
-  for (let y = 0; y < GRID; y++) {
+function copyFlipped(
+  src: ArrayLike<number>,
+  dst: Float32Array | Uint8Array,
+  channels: number,
+  grid: number,
+) {
+  const row = grid * channels;
+  for (let y = 0; y < grid; y++) {
     const from = y * row;
-    const to = (GRID - 1 - y) * row;
+    const to = (grid - 1 - y) * row;
     for (let i = 0; i < row; i++) dst[to + i] = src[from + i];
   }
 }
 
-function createDepthTexture(): THREE.DataTexture {
+function createDepthTexture(grid: number): THREE.DataTexture {
   const tex = new THREE.DataTexture(
-    new Float32Array(GRID * GRID),
-    GRID,
-    GRID,
+    new Float32Array(grid * grid),
+    grid,
+    grid,
     THREE.RedFormat,
     THREE.FloatType,
   );
@@ -164,17 +172,19 @@ function createDepthTexture(): THREE.DataTexture {
 }
 
 /**
- * Builds the photo bas-relief: a 256×256 plane whose vertices are pushed towards +z by the
- * depth map (in the vertex shader). Triangles stretched across depth jumps are discarded;
- * the holes show a second, farther mesh with near objects eroded away and colours inpainted.
- * Used by the relief preview (DepthMesh) and as the outdoor view of the 3D window (WindowScene).
+ * Builds the photo bas-relief: a `segments × segments` plane whose vertices are pushed towards
+ * +z by the depth map (in the vertex shader). Triangles stretched across depth jumps are
+ * discarded; the holes show a second, farther mesh with near objects eroded away and inpainted.
  */
 export function createPhotoRelief(
   source: DepthMeshSource,
   options: PhotoReliefOptions,
 ): PhotoRelief {
+  const segments = Math.max(32, Math.round(options.segments ?? DEFAULT_SEGMENTS));
+  const grid = segments + 1;
   const aspect = source.width / source.height;
-  const geometry = new THREE.PlaneGeometry(aspect, 1, SEGMENTS, SEGMENTS);
+  const geometry = new THREE.PlaneGeometry(aspect, 1, segments, segments);
+  const vertexShader = buildVertexShader(segments, grid);
 
   const imageTexture = new THREE.Texture(source.image);
   imageTexture.colorSpace = THREE.SRGBColorSpace;
@@ -182,12 +192,12 @@ export function createPhotoRelief(
   imageTexture.anisotropy = options.maxAnisotropy ?? 1;
   imageTexture.needsUpdate = true;
 
-  const depthTexture = createDepthTexture();
-  const bgDepthTexture = createDepthTexture();
+  const depthTexture = createDepthTexture(grid);
+  const bgDepthTexture = createDepthTexture(grid);
   const bgColorTexture = new THREE.DataTexture(
-    new Uint8Array(GRID * GRID * 4),
-    GRID,
-    GRID,
+    new Uint8Array(grid * grid * 4),
+    grid,
+    grid,
     THREE.RGBAFormat,
     THREE.UnsignedByteType,
   );
@@ -213,7 +223,6 @@ export function createPhotoRelief(
   });
   const front = new THREE.Mesh(geometry, frontMaterial);
   front.renderOrder = 0;
-  // Hidden until the first layers arrive from the worker (avoids a flat "flash").
   let ready = false;
   let showEdges = options.showEdges;
   front.visible = false;
@@ -227,13 +236,11 @@ export function createPhotoRelief(
     },
     vertexShader,
     fragmentShader: backgroundFragmentShader,
-    // Extra safety against z-fighting where both layers nearly touch.
     polygonOffset: true,
     polygonOffsetFactor: 1,
     polygonOffsetUnits: 1,
   });
   const background = new THREE.Mesh(geometry, backgroundMaterial);
-  // Front first: discarded-free pixels fill the depth buffer, background only shows in holes.
   background.renderOrder = 1;
   background.visible = false;
 
@@ -242,12 +249,12 @@ export function createPhotoRelief(
   object.add(front, background);
 
   // Layers come from a Web Worker (depthGrid.worker.ts); only the newest result is applied.
-  const applyLayers = ({ grid, bgDepth, bgColors }: ReliefLayers): void => {
-    copyFlipped(grid, depthTexture.image.data as Float32Array, 1);
+  const applyLayers = ({ grid: depthGrid, bgDepth, bgColors }: ReliefLayers): void => {
+    copyFlipped(depthGrid, depthTexture.image.data as Float32Array, 1, grid);
     depthTexture.needsUpdate = true;
-    copyFlipped(bgDepth, bgDepthTexture.image.data as Float32Array, 1);
+    copyFlipped(bgDepth, bgDepthTexture.image.data as Float32Array, 1, grid);
     bgDepthTexture.needsUpdate = true;
-    copyFlipped(bgColors, bgColorTexture.image.data as Uint8Array, 4);
+    copyFlipped(bgColors, bgColorTexture.image.data as Uint8Array, 4, grid);
     bgColorTexture.needsUpdate = true;
     ready = true;
     front.visible = true;
@@ -259,9 +266,9 @@ export function createPhotoRelief(
       depth: source.depth,
       width: source.width,
       height: source.height,
-      colors: sampleImageColors(source.image),
+      colors: sampleImageColors(source.image, grid),
     },
-    { segments: SEGMENTS, onLayers: applyLayers, onPendingChange: options.onLayersPending },
+    { segments, onLayers: applyLayers, onPendingChange: options.onLayersPending },
   );
   gridBuilder.request(options.smoothing);
 
@@ -282,7 +289,6 @@ export function createPhotoRelief(
     setShowEdges(value) {
       frontMaterial.uniforms.uShowEdges.value = value;
       showEdges = value;
-      // In debug mode hide the filler so the red edges are easy to see.
       background.visible = ready && !value;
     },
     setTint(r, g, b) {

@@ -40,7 +40,12 @@ export interface DepthMeshHandle {
 
 export function createRenderer(params: THREE.WebGLRendererParameters = {}): THREE.WebGLRenderer {
   try {
-    return new THREE.WebGLRenderer({ antialias: true, alpha: true, ...params });
+    return new THREE.WebGLRenderer({
+      antialias: true,
+      alpha: true,
+      powerPreference: 'high-performance',
+      ...params,
+    });
   } catch (err) {
     throw new WebGLUnavailableError(err);
   }
@@ -48,7 +53,7 @@ export function createRenderer(params: THREE.WebGLRendererParameters = {}): THRE
 
 /**
  * Shows a photo as a bas-relief (see createPhotoRelief). Moving the mouse over `host`
- * moves the camera on a small arc. Returns a handle to tweak or dispose the view.
+ * moves the camera on a small arc. Pauses automatically when scrolled off-screen or hidden.
  */
 export function mountDepthMesh(
   host: HTMLElement,
@@ -56,7 +61,7 @@ export function mountDepthMesh(
   options: DepthMeshOptions,
 ): DepthMeshHandle {
   const renderer = createRenderer();
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.domElement.style.display = 'block';
   renderer.domElement.style.width = '100%';
@@ -68,7 +73,8 @@ export function mountDepthMesh(
 
   const relief = createPhotoRelief(source, {
     ...options,
-    maxAnisotropy: renderer.capabilities.getMaxAnisotropy(),
+    segments: 160,
+    maxAnisotropy: Math.min(renderer.capabilities.getMaxAnisotropy(), 4),
   });
   const aspect = relief.aspect;
   scene.add(relief.object);
@@ -76,11 +82,10 @@ export function mountDepthMesh(
   // --- WebGL context loss (GPU reset, too many contexts, mobile tab in background). ---
   const canvas = renderer.domElement;
   const onContextLost = (e: Event): void => {
-    e.preventDefault(); // lets the browser restore the context later
+    e.preventDefault();
     options.onContextChange?.(false);
   };
   const onContextRestored = (): void => {
-    // Three.js re-creates its GL state; textures must be uploaded again.
     relief.reupload();
     options.onContextChange?.(true);
   };
@@ -121,7 +126,27 @@ export function mountDepthMesh(
   host.addEventListener('pointermove', onPointerMove);
   host.addEventListener('pointerleave', onPointerLeave);
 
+  // Pause rendering when scrolled off-screen or when the browser tab is hidden.
+  let inViewport = true;
+  let pageVisible = !document.hidden;
+  const intersectionObserver =
+    typeof IntersectionObserver !== 'undefined'
+      ? new IntersectionObserver(
+          (entries) => {
+            inViewport = entries.some((entry) => entry.isIntersecting);
+          },
+          { threshold: 0.01 },
+        )
+      : null;
+  intersectionObserver?.observe(host);
+
+  const onVisibilityChange = (): void => {
+    pageVisible = !document.hidden;
+  };
+  document.addEventListener('visibilitychange', onVisibilityChange);
+
   renderer.setAnimationLoop(() => {
+    if (!inViewport || !pageVisible) return;
     current.lerp(target, 0.08);
     const yaw = current.x * MAX_ANGLE;
     const pitch = current.y * MAX_ANGLE * 0.7;
@@ -141,6 +166,8 @@ export function mountDepthMesh(
     setShowEdges: relief.setShowEdges,
     dispose() {
       renderer.setAnimationLoop(null);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      intersectionObserver?.disconnect();
       canvas.removeEventListener('webglcontextlost', onContextLost);
       canvas.removeEventListener('webglcontextrestored', onContextRestored);
       resizeObserver.disconnect();

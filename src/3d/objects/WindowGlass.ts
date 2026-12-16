@@ -114,20 +114,20 @@ const viewFragmentShader = /* glsl */ `
     vec2 unitUv = vec2(1.0 / unitsPerPixel) / uResolution;
 
     // Outside the drops: the view, slightly blurred where the glass is dirty.
-    vec3 clear = textureLod(uScene, screenUv, smudge * 2.5).rgb;
+    vec3 color = textureLod(uScene, screenUv, smudge * 2.5).rgb;
 
-    // Inside a drop: a convex lens shows a shrunken, upside-down image of a wide area,
-    // blurred because the drop is far from the focal plane.
-    vec2 centerUv = screenUv - drop.xy * drop.w * unitUv;
-    vec2 lensUv = centerUv - drop.xy * drop.w * unitUv * 4.0;
-    vec3 lens = textureLod(uScene, clamp(lensUv, 0.001, 0.999), 3.0).rgb;
-    float rimDist = length(drop.xy);
-    // Dark refractive rim and a soft highlight on the upper-left of each drop.
-    lens *= mix(1.0, 0.45, smoothstep(0.55, 1.0, rimDist));
-    float spec = smoothstep(0.35, 0.0, length(drop.xy - vec2(-0.35, 0.4)));
-    lens += spec * mix(0.35, 0.6, uNight) * vec3(1.0, 0.97, 0.9);
-
-    vec3 color = mix(clear, lens, drop.z);
+    // Inside a drop: skip the extra mipmapped lens lookup and specular math on dry pixels.
+    if (drop.z > 0.001) {
+      vec2 centerUv = screenUv - drop.xy * drop.w * unitUv;
+      vec2 lensUv = centerUv - drop.xy * drop.w * unitUv * 4.0;
+      vec3 lens = textureLod(uScene, clamp(lensUv, 0.001, 0.999), 3.0).rgb;
+      float rimDist = length(drop.xy);
+      // Dark refractive rim and a soft highlight on the upper-left of each drop.
+      lens *= mix(1.0, 0.45, smoothstep(0.55, 1.0, rimDist));
+      float spec = smoothstep(0.35, 0.0, length(drop.xy - vec2(-0.35, 0.4)));
+      lens += spec * mix(0.35, 0.6, uNight) * vec3(1.0, 0.97, 0.9);
+      color = mix(color, lens, drop.z);
+    }
     // Wet, overcast glass and dirt scatter a little light → haze.
     float haze = smudge * 0.09 + rain * 0.06;
     color = mix(color, vec3(dot(color, vec3(0.333)) * 0.9 + 0.08), haze);
