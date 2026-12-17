@@ -28,6 +28,29 @@ describe('erodeNearness', () => {
     expect(out[3 * 7 + 3]).toBeCloseTo(0.8); // centre survives
     expect(out[1 * 7 + 1]).toBeCloseTo(0.1); // border is eaten
   });
+
+  it('is bit-identical to naive 2D window minimum across radii', () => {
+    const w = 15;
+    const h = 11;
+    const src = new Float32Array(w * h).map((_, i) => ((i * 73 + 19) % 97) / 97);
+    for (const r of [1, 2, 5, 20]) {
+      const actual = erodeNearness(src, w, h, r);
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          let m = Infinity;
+          for (let dy = -r; dy <= r; dy++) {
+            const sy = Math.min(Math.max(y + dy, 0), h - 1);
+            for (let dx = -r; dx <= r; dx++) {
+              const sx = Math.min(Math.max(x + dx, 0), w - 1);
+              const v = src[sy * w + sx];
+              if (v < m) m = v;
+            }
+          }
+          expect(actual[y * w + x]).toBe(m);
+        }
+      }
+    }
+  });
 });
 
 describe('buildBackgroundDepth', () => {

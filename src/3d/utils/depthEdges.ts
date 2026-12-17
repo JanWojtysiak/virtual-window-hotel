@@ -6,27 +6,44 @@
 // depth has the near objects "eroded away" and whose colours come only from the far side.
 import { smoothDepth } from './depthGrid';
 
-/** One separable min-filter pass (square window of radius `r`, clamped edges). */
-function minPass(src: Float32Array, w: number, h: number, r: number, horizontal: boolean) {
-  const out = new Float32Array(w * h);
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      let m = Infinity;
-      for (let k = -r; k <= r; k++) {
-        const sx = horizontal ? Math.min(Math.max(x + k, 0), w - 1) : x;
-        const sy = horizontal ? y : Math.min(Math.max(y + k, 0), h - 1);
-        const v = src[sy * w + sx];
-        if (v < m) m = v;
+/**
+ * 1D min-filter along a strided line of `len` cells using a monotonic deque:
+ * O(len) comparisons independent of `r`, bit-identical to scanning `[-r, r]` with clamped edges.
+ */
+function minLine(
+  src: Float32Array,
+  dst: Float32Array,
+  start: number,
+  stride: number,
+  len: number,
+  r: number,
+  deque: Int32Array,
+): void {
+  if (len <= 0) return;
+  let head = 0;
+  let tail = 0;
+  let nextPush = 0;
+  const last = len - 1;
+  for (let i = 0; i < len; i++) {
+    const maxIdx = i + r > last ? last : i + r;
+    while (nextPush <= maxIdx) {
+      const v = src[start + nextPush * stride];
+      while (tail > head && src[start + deque[tail - 1] * stride] >= v) {
+        tail--;
       }
-      out[y * w + x] = m;
+      deque[tail++] = nextPush++;
     }
+    const minIdx = i - r;
+    while (head < tail && deque[head] < minIdx) {
+      head++;
+    }
+    dst[start + i * stride] = src[start + deque[head] * stride];
   }
-  return out;
 }
 
 /**
  * Morphological erosion of a nearness map (1 = close): every cell takes the smallest
- * (= farthest) value in a `(2r + 1)²` window. Near objects thinner than `2r` disappear.
+ * (= farthest) value in a `(2r + 1)²` window in O(w·h) time. Near objects thinner than `2r` disappear.
  */
 export function erodeNearness(
   src: ArrayLike<number>,
@@ -35,9 +52,13 @@ export function erodeNearness(
   radius: number,
 ): Float32Array {
   const r = Math.max(0, Math.round(radius));
-  const copy = Float32Array.from(src);
-  if (r === 0) return copy;
-  return minPass(minPass(copy, w, h, r, true), w, h, r, false);
+  const out = Float32Array.from(src);
+  if (r === 0 || w <= 0 || h <= 0) return out;
+  const tmp = new Float32Array(w * h);
+  const deque = new Int32Array(Math.max(w, h));
+  for (let y = 0; y < h; y++) minLine(out, tmp, y * w, 1, w, r, deque);
+  for (let x = 0; x < w; x++) minLine(tmp, out, x, w, h, r, deque);
+  return out;
 }
 
 /**

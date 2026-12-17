@@ -39,45 +39,48 @@ export function downsampleDepth(
   return sum;
 }
 
-/** One separable box-blur pass with clamped edges. */
-function boxBlurPass(src: Float32Array, w: number, h: number, r: number): Float32Array {
-  const tmp = new Float32Array(w * h);
-  const out = new Float32Array(w * h);
-  const size = 2 * r + 1;
-  // Horizontal.
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      let acc = 0;
-      for (let k = -r; k <= r; k++) {
-        const sx = Math.min(Math.max(x + k, 0), w - 1);
-        acc += src[y * w + sx];
-      }
-      tmp[y * w + x] = acc / size;
-    }
+/**
+ * One 1D box-blur pass along a strided line of `len` cells with clamped edges, using a
+ * running window sum: O(len) regardless of `r`.
+ */
+function blurLine(
+  src: Float32Array,
+  dst: Float32Array,
+  start: number,
+  stride: number,
+  len: number,
+  r: number,
+): void {
+  if (len <= 0) return;
+  const invSize = 1 / (2 * r + 1);
+  const last = len - 1;
+  let acc = 0;
+  for (let k = -r; k <= r; k++) {
+    const idx = k < 0 ? 0 : k > last ? last : k;
+    acc += src[start + idx * stride];
   }
-  // Vertical.
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      let acc = 0;
-      for (let k = -r; k <= r; k++) {
-        const sy = Math.min(Math.max(y + k, 0), h - 1);
-        acc += tmp[sy * w + x];
-      }
-      out[y * w + x] = acc / size;
-    }
+  for (let i = 0; i < len; i++) {
+    dst[start + i * stride] = acc * invSize;
+    const addIdx = i + r + 1 > last ? last : i + r + 1;
+    const subIdx = i - r < 0 ? 0 : i - r;
+    acc += src[start + addIdx * stride] - src[start + subIdx * stride];
   }
-  return out;
 }
 
 /**
- * Smooths the depth grid (3 box-blur passes ≈ Gaussian). Removes the "staircase" and
- * spikes that make the relief look noisy. `radius = 0` returns an unchanged copy.
+ * Smooths the depth grid (3 separable box-blur passes ≈ Gaussian) in O(w·h) independent
+ * of `radius`. Removes the "staircase" and spikes that make the relief look noisy.
+ * `radius = 0` returns an unchanged copy.
  */
 export function smoothDepth(src: Float32Array, w: number, h: number, radius: number): Float32Array {
   const r = Math.max(0, Math.round(radius));
-  let out: Float32Array = Float32Array.from(src);
-  if (r === 0) return out;
-  for (let pass = 0; pass < 3; pass++) out = boxBlurPass(out, w, h, r);
+  const out = Float32Array.from(src);
+  if (r === 0 || w <= 0 || h <= 0) return out;
+  const tmp = new Float32Array(w * h);
+  for (let pass = 0; pass < 3; pass++) {
+    for (let y = 0; y < h; y++) blurLine(out, tmp, y * w, 1, w, r);
+    for (let x = 0; x < w; x++) blurLine(tmp, out, x, w, h, r);
+  }
   return out;
 }
 

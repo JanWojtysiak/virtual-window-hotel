@@ -32,6 +32,41 @@ describe('smoothDepth', () => {
     expect(out[12]).toBeLessThan(0.5);
     expect(out[12]).toBeGreaterThan(out[0]);
   });
+
+  it('matches naive 3-pass separable box blur for arbitrary radii', () => {
+    const w = 13;
+    const h = 9;
+    const src = new Float32Array(w * h).map((_, i) => Math.sin(i * 1.7) * 0.5 + 0.5);
+    const naivePass = (buf: Float32Array, r: number): Float32Array => {
+      const tmp = new Float32Array(w * h);
+      const out = new Float32Array(w * h);
+      const size = 2 * r + 1;
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          let acc = 0;
+          for (let k = -r; k <= r; k++) acc += buf[y * w + Math.min(Math.max(x + k, 0), w - 1)];
+          tmp[y * w + x] = acc / size;
+        }
+      }
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          let acc = 0;
+          for (let k = -r; k <= r; k++) acc += tmp[Math.min(Math.max(y + k, 0), h - 1) * w + x];
+          out[y * w + x] = acc / size;
+        }
+      }
+      return out;
+    };
+
+    for (const r of [1, 3, 8, 15]) {
+      let expected: Float32Array = Float32Array.from(src);
+      for (let p = 0; p < 3; p++) expected = naivePass(expected, r);
+      const actual = smoothDepth(src, w, h, r);
+      for (let i = 0; i < expected.length; i++) {
+        expect(actual[i]).toBeCloseTo(expected[i], 6);
+      }
+    }
+  });
 });
 
 describe('buildDepthGrid', () => {
