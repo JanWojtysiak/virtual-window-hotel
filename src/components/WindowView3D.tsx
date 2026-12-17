@@ -32,16 +32,37 @@ export function WindowView3D({ source, depthScale, smoothing, paused = false }: 
   const [rain, setRain] = useState(0.5);
   const [wind, setWind] = useState(0.3);
   const [night, setNight] = useState(0);
+  const [popOut, setPopOut] = useState(true);
   const [quality, setQuality] = useState<QualityPreference>('auto');
   const [effectiveTier, setEffectiveTier] = useState<QualityTier>('medium');
-  const latestProps = useRef({ source, depthScale, smoothing, rain, wind, night, quality, paused });
+  const latestProps = useRef({
+    source,
+    depthScale,
+    smoothing,
+    rain,
+    wind,
+    night,
+    popOut,
+    quality,
+    paused,
+  });
   const mountedSourceRef = useRef<DepthMeshSource | null>(null);
   const [layersPending, setLayersPending] = useState(false);
   const [contextLost, setContextLost] = useState(false);
   const [immersive, setImmersive] = useState(false);
 
   useEffect(() => {
-    latestProps.current = { source, depthScale, smoothing, rain, wind, night, quality, paused };
+    latestProps.current = {
+      source,
+      depthScale,
+      smoothing,
+      rain,
+      wind,
+      night,
+      popOut,
+      quality,
+      paused,
+    };
   });
 
   useEffect(() => {
@@ -55,6 +76,7 @@ export function WindowView3D({ source, depthScale, smoothing, paused = false }: 
       rain: init.rain,
       wind: init.wind,
       night: init.night,
+      popOut: init.popOut,
       quality: init.quality,
       paused: init.paused,
       onLayersPending: setLayersPending,
@@ -80,6 +102,7 @@ export function WindowView3D({ source, depthScale, smoothing, paused = false }: 
   useEffect(() => handleRef.current?.setRain(rain), [rain]);
   useEffect(() => handleRef.current?.setWind(wind), [wind]);
   useEffect(() => handleRef.current?.setNight(night), [night]);
+  useEffect(() => handleRef.current?.setPopOut(popOut), [popOut]);
   useEffect(() => handleRef.current?.setQuality(quality), [quality]);
   useEffect(() => handleRef.current?.setPaused(paused), [paused]);
 
@@ -165,6 +188,15 @@ export function WindowView3D({ source, depthScale, smoothing, paused = false }: 
       >
         <div ref={hostRef} className="h-full w-full cursor-move touch-none" />
         <div className="absolute top-3 right-3 flex flex-wrap items-center justify-end gap-2">
+          <button
+            type="button"
+            onClick={() => setPopOut((v) => !v)}
+            aria-pressed={popOut}
+            className={`${TOP_BTN_CLASSES} ${popOut ? 'ring-1 ring-accent/70 text-accent' : ''}`}
+            title="Pokaż lub ukryj element wystający przed ekran (z > Z_screen)"
+          >
+            Kubek 3D: {popOut ? 'Wł.' : 'Wył.'}
+          </button>
           <button
             type="button"
             onClick={() => handleRef.current?.resetDepth()}

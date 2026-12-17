@@ -8,6 +8,8 @@ import {
   leaningGlazing,
   mirrorHeight,
   mullionPositions,
+  offAxisFrustum,
+  offAxisScreenHalfExtents,
   outdoorHalfExtents,
   outdoorPlaneScale,
   smoothFactor,
@@ -178,5 +180,101 @@ describe('smoothFactor', () => {
     expect(smoothFactor(0, 8)).toBe(0);
     expect(smoothFactor(1 / 60, 8)).toBeGreaterThan(0);
     expect(smoothFactor(1 / 30, 8)).toBeGreaterThan(smoothFactor(1 / 60, 8));
+  });
+});
+
+describe('offAxisScreenHalfExtents', () => {
+  it('preserves viewport aspect ratio and stays inside maxWidth × maxHeight', () => {
+    for (const aspect of [0.5625, 1, 4 / 3, 16 / 10, 16 / 9, 21 / 9, 32 / 9]) {
+      const { halfWidth, halfHeight } = offAxisScreenHalfExtents(8, 4.2, aspect);
+      expect(halfWidth / halfHeight).toBeCloseTo(aspect, 6);
+      expect(halfWidth * 2).toBeLessThanOrEqual(8 + 1e-9);
+      expect(halfHeight * 2).toBeLessThanOrEqual(4.2 + 1e-9);
+    }
+  });
+});
+
+describe('offAxisFrustum', () => {
+  /** Simulates Three.js Matrix4.makePerspective + unrotated camera translation at (eyeX, eyeY, eyeZ). */
+  function projectToNdc(
+    wx: number,
+    wy: number,
+    wz: number,
+    eye: { x: number; y: number; z: number },
+    f: ReturnType<typeof offAxisFrustum>,
+  ): { x: number; y: number } {
+    const vx = wx - eye.x;
+    const vy = wy - eye.y;
+    const vz = wz - eye.z;
+    const m00 = (2 * f.near) / (f.right - f.left);
+    const m11 = (2 * f.near) / (f.top - f.bottom);
+    const a = (f.right + f.left) / (f.right - f.left);
+    const b = (f.top + f.bottom) / (f.top - f.bottom);
+    const wClip = -vz;
+    return {
+      x: (m00 * vx + a * vz) / wClip,
+      y: (m11 * vy + b * vz) / wClip,
+    };
+  }
+
+  it('glues every point on z = screenZ to fixed NDC pixels regardless of head movement', () => {
+    const screenZ = 0.35;
+    const halfW = 3.733;
+    const halfH = 2.1;
+    const eyes = [
+      { x: 0, y: 0, z: 4.6 },
+      { x: 0.9, y: -0.35, z: 4.6 },
+      { x: -0.8, y: 0.25, z: 3.15 },
+      { x: 0.4, y: 0.1, z: 6.5 },
+    ];
+    for (const eye of eyes) {
+      const f = offAxisFrustum({
+        eyeX: eye.x,
+        eyeY: eye.y,
+        eyeZ: eye.z,
+        screenZ,
+        screenHalfWidth: halfW,
+        screenHalfHeight: halfH,
+        near: 0.08,
+        far: 60,
+      });
+      expect((f.right - f.left) / (f.top - f.bottom)).toBeCloseTo(halfW / halfH, 6);
+      expect(projectToNdc(-halfW, -halfH, screenZ, eye, f)).toEqual({
+        x: expect.closeTo(-1, 6),
+        y: expect.closeTo(-1, 6),
+      });
+      expect(projectToNdc(halfW, halfH, screenZ, eye, f)).toEqual({
+        x: expect.closeTo(1, 6),
+        y: expect.closeTo(1, 6),
+      });
+      expect(projectToNdc(1.2, -0.7, screenZ, eye, f)).toEqual({
+        x: expect.closeTo(1.2 / halfW, 6),
+        y: expect.closeTo(-0.7 / halfH, 6),
+      });
+    }
+  });
+
+  it('produces positive parallax behind screenZ and negative (pop-out) parallax in front of screenZ', () => {
+    const screenZ = 0.35;
+    const eyeRight = { x: 0.8, y: 0, z: 4.6 };
+    const f = offAxisFrustum({
+      eyeX: eyeRight.x,
+      eyeY: eyeRight.y,
+      eyeZ: eyeRight.z,
+      screenZ,
+      screenHalfWidth: 3.733,
+      screenHalfHeight: 2.1,
+      near: 0.08,
+      far: 60,
+    });
+
+    const behind = projectToNdc(0, 0, -2.5, eyeRight, f);
+    const onScreen = projectToNdc(0, 0, screenZ, eyeRight, f);
+    const inFront = projectToNdc(0, 0, 1.65, eyeRight, f);
+
+    expect(onScreen.x).toBeCloseTo(0, 6);
+    // Moving head right shifts background right (+x) and protruding foreground left (-x).
+    expect(behind.x).toBeGreaterThan(0);
+    expect(inFront.x).toBeLessThan(0);
   });
 });

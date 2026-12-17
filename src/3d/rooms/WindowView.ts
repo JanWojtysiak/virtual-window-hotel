@@ -6,6 +6,7 @@ import { createRenderer } from '../objects/DepthMesh';
 import { createPhotoRelief, type DepthMeshSource } from '../objects/PhotoRelief';
 import { createWindowFrame, GLAZING, loadWindowModel, WINDOW } from '../objects/WindowFrame';
 import { createWindowGlass } from '../objects/WindowGlass';
+import { createWindowPopOut } from '../objects/WindowPopOut';
 import {
   AdaptiveQualityController,
   detectHardwareTier,
@@ -17,10 +18,11 @@ import {
 import {
   dayNight,
   eyeDistanceFactor,
-  fitVerticalFov,
   idleSway,
   introProgress,
   mirrorHeight,
+  offAxisFrustum,
+  offAxisScreenHalfExtents,
   outdoorHalfExtents,
   outdoorPlaneScale,
   smoothFactor,
@@ -31,23 +33,27 @@ import { createHeadTrackingSocket } from '../../utils/headTrackingSocket';
 /** Camera layer with everything that is behind the glass (rendered into a texture first). */
 const OUTSIDE_LAYER = 1;
 
+/** World-space Z plane of the physical monitor (`Z_screen`).
+ * Everything at `z = SCREEN_Z` stays glued to monitor pixels; `z < SCREEN_Z` sits inside the window
+ * behind the screen; `z > SCREEN_Z` protrudes out of the monitor into the viewer's room. */
+const SCREEN_Z = 0.35;
+const CAMERA_NEAR = 0.08;
+const CAMERA_FAR = 60;
+
 /** Viewer (camera) setup, metres. The eye is VIEWER_HEIGHT relative to the opening centre
- * (negative = below it: a standing visitor's eyes, 1.65 m above the floor). */
+ * (negative = slightly below centre, ~1.9 m above the observation deck floor).
+ * Ranges are calibrated ~1:1 to a ~60° webcam field of view at `VIEWER_DISTANCE - SCREEN_Z`. */
 const VIEWER_DISTANCE = 4.6;
-const VIEWER_HEIGHT = 1.65 - WINDOW.OPENING_HEIGHT / 2;
-const VIEWER_RANGE_X = 0.8;
-const VIEWER_RANGE_Y = 0.25;
+const VIEWER_HEIGHT = -0.2;
+const VIEWER_RANGE_X = 1.65;
+const VIEWER_RANGE_Y = 0.85;
 /** Head distance range relative to VIEWER_DISTANCE (< 1 = leaning closer, > 1 = stepping back). */
 const MIN_Z_FACTOR = 0.68;
 const MAX_Z_FACTOR = 1.45;
-const HEAD_PAN_X_SENSITIVITY = 1.6;
+const HEAD_PAN_X_SENSITIVITY = 1.3;
 const HEAD_PAN_Y_SENSITIVITY = 1.3;
-/** Point the eye looks at (height relative to the opening centre). */
-const LOOK_HEIGHT = 0.15;
 /** How far behind the glazing the photo stands. */
 const OUTDOOR_DISTANCE = 5;
-/** Glazing width that has to fit on screen; the rest of the glass wall runs off the sides. */
-const VISIBLE_WIDTH = WINDOW.OPENING_WIDTH - 1;
 /** Intro: the viewer starts this far back in the room and walks up to the window. */
 const INTRO_PULLBACK = 2.4;
 const INTRO_DURATION = 3.2;
@@ -65,6 +71,8 @@ export interface WindowViewOptions {
   wind: number;
   /** 0 = day, 1 = night (darker outside, lamp on, stronger reflections). */
   night: number;
+  /** Whether to show the 3D element protruding in front of the screen (`z > Z_screen`, default `true`). */
+  popOut?: boolean;
   /** Starting rendering quality preference (default `'auto'`). */
   quality?: QualityPreference;
   /** Pauses rendering while heavy background GPU tasks (like WebGPU depth inference) run. */
@@ -82,6 +90,7 @@ export interface WindowViewHandle {
   setRain(value: number): void;
   setWind(value: number): void;
   setNight(value: number): void;
+  setPopOut(visible: boolean): void;
   setQuality(preference: QualityPreference): void;
   setPaused(paused: boolean): void;
   /** Moves virtual viewer closer (positive delta) or farther (negative delta). */
@@ -169,7 +178,8 @@ export function mountWindowView(
 
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(50, 1, 0.05, 60);
+  const camera = new THREE.PerspectiveCamera(50, 1, CAMERA_NEAR, CAMERA_FAR);
+  camera.quaternion.identity();
   camera.layers.enable(OUTSIDE_LAYER);
 
   let state = { rain: options.rain, wind: options.wind, night: options.night };
@@ -230,9 +240,13 @@ export function mountWindowView(
   const nightSky = new THREE.Color(0x0b1224);
   const sky = new THREE.Color();
 
-  // --- Inside: floor, ceiling, side walls and the glazing profiles. ---
+  // --- Inside: floor, ceiling, side walls, glazing profiles, and off-axis screen portal + protruding mug. ---
   const frame = createWindowFrame(maxAniso);
   scene.add(frame.object);
+  const popOut = createWindowPopOut(SCREEN_Z, maxAniso);
+  let popOutEnabled = options.popOut ?? true;
+  popOut.setPopOutVisible(popOutEnabled);
+  scene.add(popOut.object);
   let disposed = false;
   let model: THREE.Group | null = null;
   void loadWindowModel().then((m) => {
@@ -301,12 +315,15 @@ export function mountWindowView(
   const captureRoomProbe = (): void => {
     const intensity = scene.environmentIntensity;
     const reliefVisible = relief.object.visible;
+    const popOutVisible = popOut.object.visible;
     scene.environmentIntensity = 0;
     glass.object.visible = false;
     relief.object.visible = false;
+    popOut.object.visible = false;
     probeBackdrop.visible = true;
     const room = roomProbe.capture(scene, roomProbePosition);
     probeBackdrop.visible = false;
+    popOut.object.visible = popOutVisible;
     relief.object.visible = reliefVisible;
     glass.object.visible = true;
     scene.environment = room;
@@ -381,21 +398,33 @@ export function mountWindowView(
   canvas.addEventListener('webglcontextlost', onContextLost);
   canvas.addEventListener('webglcontextrestored', onContextRestored);
 
-  // --- Camera FOV anchored to the glazing opening for true off-axis head-distance perspective. ---
-  const needH = WINDOW.OPENING_HEIGHT + 0.35;
-  const needW = VISIBLE_WIDTH;
+  // --- Asymmetric off-axis camera frustum glued to `z = SCREEN_Z`. ---
+  let screenHalfW = WINDOW.OPENING_WIDTH / 2;
+  let screenHalfH = WINDOW.OPENING_HEIGHT / 2;
   let currentZ = 1.0;
   let targetZ = 1.0;
-  let lastFov = -1;
 
-  const updateCameraFov = (zFactor: number): void => {
-    const headDist = VIEWER_DISTANCE * zFactor;
-    const nextFov = THREE.MathUtils.radToDeg(fitVerticalFov(needW, needH, headDist, camera.aspect));
-    if (Math.abs(nextFov - lastFov) > 1e-3) {
-      camera.fov = nextFov;
-      camera.updateProjectionMatrix();
-      lastFov = nextFov;
-    }
+  const applyOffAxisCamera = (eyeX: number, eyeY: number, eyeZ: number): void => {
+    camera.position.set(eyeX, eyeY, eyeZ);
+    const frustum = offAxisFrustum({
+      eyeX,
+      eyeY,
+      eyeZ,
+      screenZ: SCREEN_Z,
+      screenHalfWidth: screenHalfW,
+      screenHalfHeight: screenHalfH,
+      near: CAMERA_NEAR,
+      far: CAMERA_FAR,
+    });
+    camera.projectionMatrix.makePerspective(
+      frustum.left,
+      frustum.right,
+      frustum.top,
+      frustum.bottom,
+      frustum.near,
+      frustum.far,
+    );
+    camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
   };
 
   let lastReportedTier: QualityTier | null = null;
@@ -421,9 +450,18 @@ export function mountWindowView(
 
     renderer.setPixelRatio(targetPr);
     renderer.setSize(w, h, false);
-    camera.aspect = w / h;
-    lastFov = -1;
-    updateCameraFov(currentZ);
+    const aspect = w / h;
+    camera.aspect = aspect;
+    const screenExtents = offAxisScreenHalfExtents(
+      WINDOW.OPENING_WIDTH,
+      WINDOW.OPENING_HEIGHT,
+      aspect,
+    );
+    screenHalfW = screenExtents.halfWidth;
+    screenHalfH = screenExtents.halfHeight;
+    popOut.setViewport(screenHalfW, screenHalfH);
+    applyOffAxisCamera(camera.position.x, camera.position.y || VIEWER_HEIGHT, VIEWER_DISTANCE * currentZ);
+    renderer.shadowMap.needsUpdate = true;
 
     renderer.getDrawingBufferSize(bufferSize);
     const outW = Math.max(1, Math.round(bufferSize.x * currentPreset.outsideScale));
@@ -552,9 +590,8 @@ export function mountWindowView(
   let lastOutX = NaN;
   let lastOutY = NaN;
   let lastOutZ = NaN;
-  let lastOutFov = NaN;
 
-  renderer.setAnimationLoop((now) => {
+  renderer.setAnimationLoop((now: number) => {
     if (!inViewport || !pageVisible || paused) {
       wasPaused = true;
       return;
@@ -603,35 +640,42 @@ export function mountWindowView(
     const pointerActive = pointerInside && time - lastPointerTime <= IDLE_AFTER;
     const idle = !headActive && !pointerActive;
     if (idle && !reducedMotion) {
-      const sway = idleSway(time);
-      target.set(sway.x, sway.y);
+      if (popOutEnabled) {
+        // Keep the protruding foreground object stationary in room space when nobody moves.
+        target.set(0, 0);
+      } else {
+        const sway = idleSway(time);
+        target.set(sway.x, sway.y);
+      }
       targetZ = 1.0;
     }
 
-    const alpha = smoothFactor(dt, idle ? 1.5 : 6.0);
+    // Low-latency tracking on webcam (`22`) so `z > SCREEN_Z` objects stay locked in 3D air
+    // instead of lagging/swimming behind real head movement.
+    const smoothRate = headActive ? 22.0 : pointerActive ? 12.0 : 2.0;
+    const alpha = smoothFactor(dt, smoothRate);
     current.lerp(target, alpha);
     currentZ += (targetZ - currentZ) * alpha;
     if (current.distanceToSquared(target) < 1e-10) current.copy(target);
     if (Math.abs(currentZ - targetZ) < 1e-6) currentZ = targetZ;
 
     const intro = reducedMotion ? 1 : introProgress(time, INTRO_DURATION);
-    // Moving the head right shows more of the left side of the outdoors; leaning closer
-    // lowers headDist and widens FOV anchored to the glazing opening (true window perspective).
+    // True off-axis frustum: camera never rotates; `z = SCREEN_Z` stays glued to the monitor edges,
+    // `z < SCREEN_Z` (glass & panorama) sits inside the monitor, and `z > SCREEN_Z` (mug & tray)
+    // pops out into the viewer's physical room with negative parallax.
     const headDist = VIEWER_DISTANCE * currentZ;
     const eyeX = current.x * VIEWER_RANGE_X;
     const eyeY = VIEWER_HEIGHT - current.y * VIEWER_RANGE_Y;
     const camZ = headDist + (1 - intro) * INTRO_PULLBACK;
-    camera.position.set(eyeX, eyeY, camZ);
-    camera.lookAt(eyeX * 0.3, LOOK_HEIGHT + (eyeY - VIEWER_HEIGHT) * 0.3, 0);
-    updateCameraFov(currentZ);
+    applyOffAxisCamera(eyeX, eyeY, camZ);
 
     glass.update(time, state.rain, state.wind, state.night);
+    popOut.update(time, state.night, !reducedMotion);
 
     const cameraMoved =
       Math.abs(eyeX - lastOutX) > 1e-5 ||
       Math.abs(eyeY - lastOutY) > 1e-5 ||
-      Math.abs(camZ - lastOutZ) > 1e-5 ||
-      Math.abs(camera.fov - lastOutFov) > 1e-4;
+      Math.abs(camZ - lastOutZ) > 1e-5;
 
     // Pass 1: only re-render the outdoors (and regenerate its mipmap pyramid) when the camera
     // pose or outdoor relief/lighting actually changed.
@@ -640,7 +684,6 @@ export function mountWindowView(
       lastOutX = eyeX;
       lastOutY = eyeY;
       lastOutZ = camZ;
-      lastOutFov = camera.fov;
       camera.layers.set(OUTSIDE_LAYER);
       renderer.setRenderTarget(outsideTarget);
       renderer.render(scene, camera);
@@ -680,6 +723,12 @@ export function mountWindowView(
       state = { ...state, night: value };
       applyLighting();
     },
+    setPopOut(visible) {
+      popOutEnabled = visible;
+      popOut.setPopOutVisible(visible);
+      renderer.shadowMap.needsUpdate = true;
+      envDirty = true;
+    },
     setQuality(preference) {
       qualityPref = preference;
       currentPreset = QUALITY_PRESETS[preference === 'auto' ? detectedTier : preference];
@@ -711,6 +760,7 @@ export function mountWindowView(
       probeGeometry.dispose();
       probeMaterial.dispose();
       frame.dispose();
+      popOut.dispose();
       glass.dispose();
       model?.traverse((o) => {
         if (o instanceof THREE.Mesh) {

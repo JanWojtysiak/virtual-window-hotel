@@ -1,6 +1,3 @@
-// Pure helpers for depth estimation (no onnxruntime import, so they are testable in Vitest).
-
-/** Depth Anything uses a ViT with 14×14 patches, so input sides must be multiples of 14. */
 export const PATCH_SIZE = 14;
 
 /**
@@ -17,11 +14,6 @@ export function modelInputSize(
   return { width: roundToPatch(width * scale), height: roundToPatch(height * scale) };
 }
 
-/**
- * Converts raw depth (bigger = farther, as output by Depth Anything V3) into a 0..1
- * "nearness" map (1 = closest, 0 = farthest). Uses inverse depth, which spreads values
- * like human perception does: near objects get more contrast than the distant background.
- */
 export function depthToNearness(depth: ArrayLike<number>): Float32Array {
   const inv = new Float32Array(depth.length);
   let min = Infinity;
