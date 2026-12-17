@@ -81,11 +81,13 @@ function buildVertexShader(segments: number, grid: number): string {
 const frontFragmentShader = /* glsl */ `
   uniform sampler2D uImage;
   uniform vec3 uTint;
+  uniform float uFlipImageY;
   varying vec2 vUv;
   varying float vDepth;
 
   void main() {
-    vec4 color = texture2D(uImage, vUv);
+    vec2 imageUv = vec2(vUv.x, mix(vUv.y, 1.0 - vUv.y, uFlipImageY));
+    vec4 color = texture2D(uImage, imageUv);
     // Tiny depth cue: far parts slightly darker, so the relief reads even on flat photos.
     color.rgb *= mix(0.85, 1.0, vDepth) * uTint;
     gl_FragColor = color;
@@ -100,6 +102,7 @@ const frontDebugFragmentShader = /* glsl */ `
   uniform float uAspect;
   uniform float uEdgeThreshold;
   uniform vec3 uTint;
+  uniform float uFlipImageY;
   varying vec2 vUv;
   varying float vDepth;
 
@@ -116,7 +119,8 @@ const frontDebugFragmentShader = /* glsl */ `
   void main() {
     vec2 g = depthGradientUv();
     float slope = uDepthScale * length(vec2(g.x / uAspect, g.y));
-    vec4 color = texture2D(uImage, vUv);
+    vec2 imageUv = vec2(vUv.x, mix(vUv.y, 1.0 - vUv.y, uFlipImageY));
+    vec4 color = texture2D(uImage, imageUv);
     color.rgb *= mix(0.85, 1.0, vDepth) * uTint;
     if (slope > uEdgeThreshold) {
       color.rgb = mix(color.rgb, vec3(1.0, 0.1, 0.1), 0.75);
@@ -197,6 +201,10 @@ function updatePlaneWidth(geometry: THREE.PlaneGeometry, width: number): void {
   geometry.computeBoundingSphere();
 }
 
+function isImageBitmap(image: TexImageSource): boolean {
+  return typeof ImageBitmap !== 'undefined' && image instanceof ImageBitmap;
+}
+
 /**
  * Builds the photo bas-relief: a `segments × segments` plane whose vertices are pushed towards
  * +z by the depth map (in the vertex shader). Triangles stretched across depth jumps are
@@ -240,6 +248,18 @@ export function createPhotoRelief(
   const edgeThresholdUniform = { value: options.edgeThreshold };
   const aspectUniform = { value: currentAspect };
   const tintUniform = { value: new THREE.Color(1, 1, 1) };
+  const flipImageYUniform = { value: 0 };
+
+  // WebGL ignores UNPACK_FLIP_Y_WEBGL for ImageBitmap uploads, so upload bitmaps unflipped and
+  // invert V in both custom shaders (uFlipImageY) and built-in materials (repeat/offset).
+  const syncImageOrientation = (image: TexImageSource): void => {
+    const bitmap = isImageBitmap(image);
+    imageTexture.flipY = !bitmap;
+    imageTexture.repeat.set(1, bitmap ? -1 : 1);
+    imageTexture.offset.set(0, bitmap ? 1 : 0);
+    flipImageYUniform.value = bitmap ? 1 : 0;
+  };
+  syncImageOrientation(source.image);
 
   const frontMaterial = new THREE.ShaderMaterial({
     uniforms: {
@@ -247,6 +267,7 @@ export function createPhotoRelief(
       uDepth: { value: depthTexture },
       uDepthScale: depthScaleUniform,
       uTint: tintUniform,
+      uFlipImageY: flipImageYUniform,
     },
     vertexShader,
     fragmentShader: frontFragmentShader,
@@ -261,6 +282,7 @@ export function createPhotoRelief(
         uAspect: aspectUniform,
         uEdgeThreshold: edgeThresholdUniform,
         uTint: tintUniform,
+        uFlipImageY: flipImageYUniform,
       },
       vertexShader,
       fragmentShader: frontDebugFragmentShader,
@@ -361,6 +383,7 @@ export function createPhotoRelief(
       if (nextSource.image !== currentImage) {
         currentImage = nextSource.image;
         imageTexture.image = nextSource.image;
+        syncImageOrientation(nextSource.image);
         imageTexture.needsUpdate = true;
         currentColors = sampleImageColors(nextSource.image, grid);
       }
