@@ -175,6 +175,8 @@ export function mountWindowView(
   let state = { rain: options.rain, wind: options.wind, night: options.night };
   /** True when the lighting changed and the environment maps have to be captured again. */
   let envDirty = true;
+  /** True when `outsideTarget` (Pass 1) needs re-rendering due to relief, lighting, or resize changes. */
+  let outsideDirty = true;
 
   // --- Outside: the photo relief, sized for the closest allowed head distance so leaning in
   // + sideways never reveals empty edges behind the glazing. ---
@@ -189,9 +191,9 @@ export function mountWindowView(
     showEdges: false,
     segments: currentPreset.reliefSegments,
     maxAnisotropy: maxAniso,
-    onLayersPending(pending) {
-      if (!pending) envDirty = true;
-      options.onLayersPending?.(pending);
+    onLayersPending: options.onLayersPending,
+    onLayersReady() {
+      outsideDirty = true;
     },
   });
   const extents = outdoorHalfExtents({
@@ -203,9 +205,21 @@ export function mountWindowView(
     viewerRangeY: Math.abs(VIEWER_HEIGHT) + VIEWER_RANGE_Y,
     planeDistance: OUTDOOR_DISTANCE,
   });
+
+  // 2-triangle proxy quad sharing the photo texture, used only while rendering blurry cubemap
+  // environment probes so 12 cube faces never transform 150k+ relief triangles per capture.
+  const probeGeometry = new THREE.PlaneGeometry(1, 1, 1, 1);
+  const probeMaterial = new THREE.MeshBasicMaterial({ map: relief.imageTexture });
+  const probeBackdrop = new THREE.Mesh(probeGeometry, probeMaterial);
+  probeBackdrop.position.z = -OUTDOOR_DISTANCE;
+  probeBackdrop.layers.set(OUTSIDE_LAYER);
+  probeBackdrop.visible = false;
+  scene.add(probeBackdrop);
+
   const updateOutdoorScale = (): void => {
     const scale = outdoorPlaneScale(relief.aspect, extents.halfWidth, extents.halfHeight, 1.04);
     relief.object.scale.setScalar(scale);
+    probeBackdrop.scale.set(relief.aspect * scale, scale, 1);
   };
   updateOutdoorScale();
   relief.object.position.z = -OUTDOOR_DISTANCE;
@@ -284,18 +298,36 @@ export function mountWindowView(
     VIEWER_DISTANCE,
   );
   scene.environmentIntensity = 0;
-  const captureEnvironment = (): void => {
+  const captureRoomProbe = (): void => {
     const intensity = scene.environmentIntensity;
+    const reliefVisible = relief.object.visible;
     scene.environmentIntensity = 0;
     glass.object.visible = false;
+    relief.object.visible = false;
+    probeBackdrop.visible = true;
     const room = roomProbe.capture(scene, roomProbePosition);
-    frame.floor.visible = false;
-    const floorReflection = floorProbe.capture(scene, floorProbePosition);
-    frame.floor.visible = true;
+    probeBackdrop.visible = false;
+    relief.object.visible = reliefVisible;
     glass.object.visible = true;
     scene.environment = room;
     scene.environmentIntensity = intensity;
     glass.setEnvironment(room);
+  };
+
+  const captureFloorProbe = (): void => {
+    const intensity = scene.environmentIntensity;
+    const reliefVisible = relief.object.visible;
+    scene.environmentIntensity = 0;
+    glass.object.visible = false;
+    frame.floor.visible = false;
+    relief.object.visible = false;
+    probeBackdrop.visible = true;
+    const floorReflection = floorProbe.capture(scene, floorProbePosition);
+    probeBackdrop.visible = false;
+    relief.object.visible = reliefVisible;
+    frame.floor.visible = true;
+    glass.object.visible = true;
+    scene.environmentIntensity = intensity;
     frame.setFloorReflection(floorReflection);
   };
 
@@ -309,7 +341,11 @@ export function mountWindowView(
     const n = state.night;
     const wet = state.rain;
     const outside = dayNight(1, 0.32, n) * (1 - wet * 0.18);
-    relief.setTint(outside * dayNight(1, 0.75, n), outside * dayNight(1, 0.85, n), outside);
+    const tintR = outside * dayNight(1, 0.75, n);
+    const tintG = outside * dayNight(1, 0.85, n);
+    const tintB = outside;
+    relief.setTint(tintR, tintG, tintB);
+    probeMaterial.color.setRGB(tintR * 0.925, tintG * 0.925, tintB * 0.925);
     sky
       .copy(daySky)
       .lerp(nightSky, n)
@@ -323,6 +359,7 @@ export function mountWindowView(
     scene.environmentIntensity = dayNight(1, 0.8, n);
     postFx.setBloom(dayNight(0.16, 0.38, n));
     frame.setDownlights(n);
+    outsideDirty = true;
     envDirty = true;
   };
   applyLighting();
@@ -337,6 +374,7 @@ export function mountWindowView(
     relief.reupload();
     glass.reupload();
     renderer.shadowMap.needsUpdate = true;
+    outsideDirty = true;
     envDirty = true;
     options.onContextChange?.(true);
   };
@@ -391,6 +429,7 @@ export function mountWindowView(
     const outW = Math.max(1, Math.round(bufferSize.x * currentPreset.outsideScale));
     const outH = Math.max(1, Math.round(bufferSize.y * currentPreset.outsideScale));
     outsideTarget.setSize(outW, outH);
+    outsideDirty = true;
     // gl_FragCoord in WindowGlass is in main drawing-buffer pixels.
     glass.setResolution(bufferSize.x, bufferSize.y);
     postFx.setSize(w, h);
@@ -507,7 +546,14 @@ export function mountWindowView(
     canvas.style.opacity = '1';
   });
 
+  let initialEnvCaptured = false;
+  let envStage: 0 | 1 | 2 = 0;
   let envCountdown = 0;
+  let lastOutX = NaN;
+  let lastOutY = NaN;
+  let lastOutZ = NaN;
+  let lastOutFov = NaN;
+
   renderer.setAnimationLoop((now) => {
     if (!inViewport || !pageVisible || paused) {
       wasPaused = true;
@@ -529,12 +575,28 @@ export function mountWindowView(
       }
     }
 
-    // Capturing six views and filtering them is not free: do it only after lighting changed.
-    if (envCountdown > 0) envCountdown--;
-    if (envDirty && envCountdown === 0) {
+    // First visible frame captures both probes immediately; later lighting updates stagger
+    // roomProbe and floorProbe across separate frames so slider drags never drop frames.
+    if (!initialEnvCaptured) {
+      initialEnvCaptured = true;
       envDirty = false;
+      envStage = 0;
+      captureRoomProbe();
+      captureFloorProbe();
       envCountdown = ENV_REFRESH_FRAMES;
-      captureEnvironment();
+    } else if (envStage === 1) {
+      captureRoomProbe();
+      envStage = 2;
+    } else if (envStage === 2) {
+      captureFloorProbe();
+      envStage = 0;
+      envCountdown = ENV_REFRESH_FRAMES;
+    } else {
+      if (envCountdown > 0) envCountdown--;
+      if (envDirty && envCountdown === 0) {
+        envDirty = false;
+        envStage = 1;
+      }
     }
 
     const headActive = headDetected && time - lastHeadTime <= IDLE_AFTER;
@@ -549,6 +611,8 @@ export function mountWindowView(
     const alpha = smoothFactor(dt, idle ? 1.5 : 6.0);
     current.lerp(target, alpha);
     currentZ += (targetZ - currentZ) * alpha;
+    if (current.distanceToSquared(target) < 1e-10) current.copy(target);
+    if (Math.abs(currentZ - targetZ) < 1e-6) currentZ = targetZ;
 
     const intro = reducedMotion ? 1 : introProgress(time, INTRO_DURATION);
     // Moving the head right shows more of the left side of the outdoors; leaning closer
@@ -556,16 +620,32 @@ export function mountWindowView(
     const headDist = VIEWER_DISTANCE * currentZ;
     const eyeX = current.x * VIEWER_RANGE_X;
     const eyeY = VIEWER_HEIGHT - current.y * VIEWER_RANGE_Y;
-    camera.position.set(eyeX, eyeY, headDist + (1 - intro) * INTRO_PULLBACK);
+    const camZ = headDist + (1 - intro) * INTRO_PULLBACK;
+    camera.position.set(eyeX, eyeY, camZ);
     camera.lookAt(eyeX * 0.3, LOOK_HEIGHT + (eyeY - VIEWER_HEIGHT) * 0.3, 0);
     updateCameraFov(currentZ);
 
     glass.update(time, state.rain, state.wind, state.night);
 
-    // Pass 1: only the outdoors, into the scaled texture the glass shader refracts.
-    camera.layers.set(OUTSIDE_LAYER);
-    renderer.setRenderTarget(outsideTarget);
-    renderer.render(scene, camera);
+    const cameraMoved =
+      Math.abs(eyeX - lastOutX) > 1e-5 ||
+      Math.abs(eyeY - lastOutY) > 1e-5 ||
+      Math.abs(camZ - lastOutZ) > 1e-5 ||
+      Math.abs(camera.fov - lastOutFov) > 1e-4;
+
+    // Pass 1: only re-render the outdoors (and regenerate its mipmap pyramid) when the camera
+    // pose or outdoor relief/lighting actually changed.
+    if (outsideDirty || cameraMoved) {
+      outsideDirty = false;
+      lastOutX = eyeX;
+      lastOutY = eyeY;
+      lastOutZ = camZ;
+      lastOutFov = camera.fov;
+      camera.layers.set(OUTSIDE_LAYER);
+      renderer.setRenderTarget(outsideTarget);
+      renderer.render(scene, camera);
+    }
+
     // Pass 2: the room, through postFx (or direct render on low tier).
     camera.layers.set(0);
     renderer.setRenderTarget(null);
@@ -578,14 +658,16 @@ export function mountWindowView(
       currentImage = nextSource.image;
       relief.setSource(nextSource);
       updateOutdoorScale();
+      outsideDirty = true;
       if (imageChanged) {
         daySky = skyColor(nextSource.image);
         applyLighting();
-      } else {
-        envDirty = true;
       }
     },
-    setDepthScale: relief.setDepthScale,
+    setDepthScale(value) {
+      relief.setDepthScale(value);
+      outsideDirty = true;
+    },
     setSmoothing: relief.setSmoothing,
     setRain(value) {
       state = { ...state, rain: value };
@@ -626,6 +708,8 @@ export function mountWindowView(
       host.removeEventListener('wheel', onWheel);
       window.removeEventListener('keydown', onKeyDown);
       relief.dispose();
+      probeGeometry.dispose();
+      probeMaterial.dispose();
       frame.dispose();
       glass.dispose();
       model?.traverse((o) => {
