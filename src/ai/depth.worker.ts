@@ -205,36 +205,6 @@ function bitmapToTensor(bitmap: ImageBitmap): ort.Tensor {
   return new ort.Tensor('float32', float, [1, 1, 3, h, w]);
 }
 
-/** Bilinear upscale of the model output to the photo's resolution. */
-function resizeDepthMap(
-  map: Float32Array,
-  srcW: number,
-  srcH: number,
-  dstW: number,
-  dstH: number,
-): Float32Array {
-  if (srcW === dstW && srcH === dstH) return map;
-  const out = new Float32Array(dstW * dstH);
-  const xs = srcW / dstW;
-  const ys = srcH / dstH;
-  for (let y = 0; y < dstH; y++) {
-    const fy = Math.min(Math.max((y + 0.5) * ys - 0.5, 0), srcH - 1);
-    const y0 = Math.floor(fy);
-    const y1 = Math.min(y0 + 1, srcH - 1);
-    const ty = fy - y0;
-    for (let x = 0; x < dstW; x++) {
-      const fx = Math.min(Math.max((x + 0.5) * xs - 0.5, 0), srcW - 1);
-      const x0 = Math.floor(fx);
-      const x1 = Math.min(x0 + 1, srcW - 1);
-      const tx = fx - x0;
-      const top = map[y0 * srcW + x0] * (1 - tx) + map[y0 * srcW + x1] * tx;
-      const bottom = map[y1 * srcW + x0] * (1 - tx) + map[y1 * srcW + x1] * tx;
-      out[y * dstW + x] = top * (1 - ty) + bottom * ty;
-    }
-  }
-  return out;
-}
-
 async function depthToPng(depth: Float32Array, w: number, h: number): Promise<Blob> {
   const canvas = new OffscreenCanvas(w, h);
   const ctx = canvas.getContext('2d');
@@ -280,16 +250,12 @@ async function estimate(id: number, pref: DepthBackendPreference, bitmap: ImageB
 
     progress(id, 'postprocess', 0, { backend });
     const dims = output.dims as number[];
-    const nearness = depthToNearness(output.data as Float32Array);
+    const width = dims[dims.length - 1];
+    const height = dims[dims.length - 2];
+    // Keep the model's native resolution (~504 px long side) instead of upscaling to multi-megapixel
+    // photo dimensions just to downsample back to the 3D relief grid.
+    const depth = depthToNearness(output.data as Float32Array);
     output.dispose();
-    const { width, height } = bitmap;
-    const depth = resizeDepthMap(
-      nearness,
-      dims[dims.length - 1],
-      dims[dims.length - 2],
-      width,
-      height,
-    );
     const png = await depthToPng(depth, width, height);
     progress(id, 'postprocess', 1, { backend });
 

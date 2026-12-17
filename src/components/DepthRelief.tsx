@@ -65,7 +65,7 @@ export function DepthRelief({
   return (
     <div
       className="relative w-full overflow-hidden rounded-lg border border-border bg-bg-deep"
-      style={{ aspectRatio: `${source.width} / ${source.height}`, maxHeight: '70vh' }}
+      style={{ aspectRatio: String(source.aspect ?? source.width / source.height), maxHeight: '70vh' }}
     >
       <div ref={hostRef} className="h-full w-full cursor-move touch-none" />
       {layersPending && (

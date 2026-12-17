@@ -20,7 +20,7 @@ export type DepthRequest =
     };
 
 export interface DepthResultPayload {
-  /** 0..1 nearness map (1 = close) at the photo's resolution, row-major from the top. */
+  /** 0..1 nearness map (1 = close) at the model's native output resolution, row-major from the top. */
   depth: Float32Array;
   width: number;
   height: number;

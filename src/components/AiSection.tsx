@@ -6,9 +6,9 @@ import {
   saveSelectedProvider,
   loadApiKey,
   saveApiKey,
-  DEPTH_MODEL_INFO,
   DepthAbortedError,
   getDepthEstimator,
+  modelInputSize,
   type DepthBackend,
   type DepthBackendPreference,
   type DepthProgress,
@@ -54,6 +54,90 @@ function depthStatusText(p: DepthProgress): string {
 /** Edge threshold slider value that means "keep every triangle". */
 const EDGE_OFF = 12;
 
+/** Cap 3D colour textures at 2K so 12–48 MP camera photos upload without stalling WebGL. */
+const MAX_3D_TEXTURE_SIDE = 2048;
+
+interface DecodedPhoto {
+  image: ImageBitmap;
+  naturalWidth: number;
+  naturalHeight: number;
+  aspect: number;
+  dispose(): void;
+}
+
+async function resizeBitmap(
+  src: ImageBitmapSource,
+  width: number,
+  height: number,
+  quality: ResizeQuality = 'high',
+): Promise<ImageBitmap> {
+  try {
+    return await createImageBitmap(src, {
+      resizeWidth: width,
+      resizeHeight: height,
+      resizeQuality: quality,
+    });
+  } catch {
+    const bmp = src instanceof ImageBitmap ? src : await createImageBitmap(src);
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    canvas.getContext('2d')?.drawImage(bmp, 0, 0, width, height);
+    if (!(src instanceof ImageBitmap)) bmp.close();
+    return createImageBitmap(canvas);
+  }
+}
+
+async function decodePhotoFor3D(blob: Blob): Promise<DecodedPhoto> {
+  const full = await createImageBitmap(blob).catch(() => {
+    throw new Error('Nie udało się wczytać zdjęcia (uszkodzony lub nieobsługiwany plik)');
+  });
+  const naturalWidth = full.width;
+  const naturalHeight = full.height;
+  const aspect = naturalWidth / Math.max(1, naturalHeight);
+  const maxSide = Math.max(naturalWidth, naturalHeight);
+  if (maxSide <= MAX_3D_TEXTURE_SIDE) {
+    return {
+      image: full,
+      naturalWidth,
+      naturalHeight,
+      aspect,
+      dispose: () => full.close(),
+    };
+  }
+  const scale = MAX_3D_TEXTURE_SIDE / maxSide;
+  const tw = Math.max(1, Math.round(naturalWidth * scale));
+  const th = Math.max(1, Math.round(naturalHeight * scale));
+  try {
+    const scaled = await resizeBitmap(full, tw, th, 'high');
+    full.close();
+    return {
+      image: scaled,
+      naturalWidth,
+      naturalHeight,
+      aspect,
+      dispose: () => scaled.close(),
+    };
+  } catch {
+    return {
+      image: full,
+      naturalWidth,
+      naturalHeight,
+      aspect,
+      dispose: () => full.close(),
+    };
+  }
+}
+
+function blobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error('Nie udało się odczytać pliku zdjęcia'));
+    reader.readAsDataURL(blob);
+  });
+}
+
 export function AiSection() {
   const [provider, setProvider] = useState<ProviderId>(loadSelectedProvider);
   const [apiKey, setApiKey] = useState(() => loadApiKey(loadSelectedProvider()));
@@ -62,6 +146,7 @@ export function AiSection() {
 
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
+  const [photoAspect, setPhotoAspect] = useState<number | null>(null);
   const [depthUrl, setDepthUrl] = useState<string | null>(null);
   const [depthStatus, setDepthStatus] = useState<DepthProgress | null>(null);
   const [depthError, setDepthError] = useState<string | null>(null);
@@ -80,34 +165,60 @@ export function AiSection() {
 
   // Until depth is estimated the window shows the photo flat (constant depth).
   const [flatSource, setFlatSource] = useState<DepthMeshSource | null>(null);
+  const photoPromiseRef = useRef<Promise<DecodedPhoto> | null>(null);
   const windowSource = depthSource ?? flatSource;
 
   useEffect(() => {
-    if (!preview) return;
+    if (!file) {
+      photoPromiseRef.current = null;
+      return;
+    }
     let cancelled = false;
-    const img = new Image();
-    img.src = preview;
-    img
-      .decode()
-      .then(() => {
-        if (cancelled) return;
+    let resolved: DecodedPhoto | null = null;
+    const promise = decodePhotoFor3D(file);
+    photoPromiseRef.current = promise;
+    promise
+      .then((decoded) => {
+        if (cancelled) {
+          decoded.dispose();
+          return;
+        }
+        resolved = decoded;
+        setPhotoAspect(decoded.aspect);
         const w = 64;
-        const h = Math.max(1, Math.round((w * img.naturalHeight) / img.naturalWidth));
-        setFlatSource({ image: img, depth: new Float32Array(w * h), width: w, height: h });
+        const h = Math.max(1, Math.round(w / decoded.aspect));
+        setFlatSource({
+          image: decoded.image,
+          depth: new Float32Array(w * h),
+          width: w,
+          height: h,
+          aspect: decoded.aspect,
+        });
       })
       .catch(() => {
         if (!cancelled) setFlatSource(null);
       });
     return () => {
       cancelled = true;
+      if (photoPromiseRef.current === promise) photoPromiseRef.current = null;
+      if (resolved) {
+        const toDispose = resolved;
+        // Defer bitmap close by one tick so unmounting WebGL views finish first.
+        setTimeout(() => toDispose.dispose(), 0);
+      }
     };
-  }, [preview]);
+  }, [file]);
 
   /** Increments on every run / new photo, so late results of an old run are ignored. */
   const depthRunId = useRef(0);
   const depthRunning = depthStatus !== null;
 
-  // Object URLs of depth PNGs must be released, or every run leaks a few MB.
+  // Release object URLs for both the photo preview and the depth PNG to avoid leaking blobs.
+  useEffect(() => {
+    if (!preview) return;
+    return () => URL.revokeObjectURL(preview);
+  }, [preview]);
+
   useEffect(() => {
     if (!depthUrl) return;
     return () => URL.revokeObjectURL(depthUrl);
@@ -137,7 +248,6 @@ export function AiSection() {
   const handleFile = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
     const f = e.target.files?.[0];
     if (!f) return;
-    setFile(f);
     const estimator = getDepthEstimator();
     if (estimator.busy) estimator.abort();
     depthRunId.current++;
@@ -147,27 +257,27 @@ export function AiSection() {
     setDepthUrl(null);
     setDepthSource(null);
     setFlatSource(null);
+    setPhotoAspect(null);
     setDescription(null);
     setError(null);
-    const reader = new FileReader();
-    reader.onload = () => setPreview(reader.result as string);
-    reader.readAsDataURL(f);
+    setFile(f);
+    setPreview(URL.createObjectURL(f));
   }, []);
 
   const handleDepth = useCallback(async () => {
-    if (!preview) return;
+    if (!file) return;
     const runId = ++depthRunId.current;
     const isCurrent = () => runId === depthRunId.current;
     setDepthError(null);
     setDepthStatus({ overall: 0, stage: 'download' });
     try {
-      // The <img> is the colour texture of the 3D relief; the bitmap goes to the worker.
-      const img = new Image();
-      img.src = preview;
-      await img.decode().catch(() => {
-        throw new Error('Nie udało się wczytać zdjęcia (uszkodzony lub nieobsługiwany plik)');
-      });
-      const bitmap = await createImageBitmap(img);
+      const decoded = await (photoPromiseRef.current ?? decodePhotoFor3D(file));
+      if (!isCurrent()) return;
+
+      // Pre-scale the worker input bitmap to the model's patch size (~504 px long side) so we
+      // transfer <1 MB instead of a 12–48 MP uncompressed bitmap.
+      const inputDims = modelInputSize(decoded.naturalWidth, decoded.naturalHeight);
+      const bitmap = await resizeBitmap(decoded.image, inputDims.width, inputDims.height, 'medium');
 
       // Model download, inference and PNG encoding all run in a Web Worker – the page and
       // the 3D view stay responsive the whole time.
@@ -185,12 +295,13 @@ export function AiSection() {
         fallbackReason: result.fallbackReason,
         inferenceMs: result.inferenceMs,
       });
-      // The same depth map feeds both previews (2D layers and 3D relief).
+      // The same already-decoded GPU bitmap and native-size depth map feed all previews.
       setDepthSource({
-        image: img,
+        image: decoded.image,
         depth: result.depth,
         width: result.width,
         height: result.height,
+        aspect: decoded.aspect,
       });
     } catch (err) {
       if (!isCurrent() || err instanceof DepthAbortedError) return;
@@ -198,7 +309,7 @@ export function AiSection() {
     } finally {
       if (isCurrent()) setDepthStatus(null);
     }
-  }, [preview, backendPref]);
+  }, [file, backendPref]);
 
   const handleCancelDepth = useCallback(() => {
     depthRunId.current++;
@@ -207,18 +318,19 @@ export function AiSection() {
   }, []);
 
   const handleDescribe = useCallback(async () => {
-    if (!preview) return;
+    if (!file) return;
     setError(null);
     setDescLoading(true);
     try {
-      const result = await describeImage(preview, provider);
+      const dataUrl = await blobToDataUrl(file);
+      const result = await describeImage(dataUrl, provider);
       setDescription(result);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Błąd opisu sceny');
     } finally {
       setDescLoading(false);
     }
-  }, [preview, provider]);
+  }, [file, provider]);
 
   const currentProvider = PROVIDERS.find((p) => p.id === provider)!;
 
@@ -300,7 +412,8 @@ export function AiSection() {
                   <img
                     src={depthUrl}
                     alt="Mapa głębi"
-                    className="w-full rounded-lg border border-border"
+                    style={photoAspect ? { aspectRatio: String(photoAspect) } : undefined}
+                    className="w-full rounded-lg border border-border object-fill"
                   />
                 ) : (
                   <div className="flex aspect-video items-center justify-center rounded-lg border border-border bg-bg-deep">

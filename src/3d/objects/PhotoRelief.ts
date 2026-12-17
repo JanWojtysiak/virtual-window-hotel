@@ -12,6 +12,8 @@ export interface DepthMeshSource {
   depth: Float32Array;
   width: number;
   height: number;
+  /** Exact photo aspect ratio (`naturalWidth / naturalHeight`), when depth dimensions are patch-rounded. */
+  aspect?: number;
 }
 
 export interface PhotoReliefOptions {
@@ -182,7 +184,7 @@ export function createPhotoRelief(
 ): PhotoRelief {
   const segments = Math.max(32, Math.round(options.segments ?? DEFAULT_SEGMENTS));
   const grid = segments + 1;
-  const aspect = source.width / source.height;
+  const aspect = source.aspect ?? source.width / source.height;
   const geometry = new THREE.PlaneGeometry(aspect, 1, segments, segments);
   const vertexShader = buildVertexShader(segments, grid);
 
