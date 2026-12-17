@@ -175,3 +175,82 @@ export function fillBackgroundColors(
 export function stretchRatio(depthPerCell: number, depthScale: number, segments: number): number {
   return Math.abs(depthPerCell) * depthScale * segments;
 }
+
+/**
+ * Writes the active triangle indices of a `segments × segments` PlaneGeometry into `dst`,
+ * omitting triangles whose world-space slope exceeds `edgeThreshold`. Returns the number of
+ * indices written (`0 .. 6 * segments²`). Matches the exact affine UV gradient of each triangle
+ * so the GPU does not have to run per-fragment `dFdx`/`dFdy` + `discard`.
+ */
+export function buildFrontIndices(
+  depthGrid: ArrayLike<number>,
+  segments: number,
+  aspect: number,
+  depthScale: number,
+  edgeThreshold: number,
+  dst: Uint16Array | Uint32Array,
+): number {
+  const grid = segments + 1;
+  const keepAll =
+    depthScale <= 0 || !Number.isFinite(edgeThreshold) || edgeThreshold >= 1e8 || aspect <= 0;
+  let out = 0;
+
+  if (keepAll) {
+    for (let iy = 0; iy < segments; iy++) {
+      const row = iy * grid;
+      const nextRow = row + grid;
+      for (let ix = 0; ix < segments; ix++) {
+        const a = row + ix;
+        const b = nextRow + ix;
+        const c = b + 1;
+        const d = a + 1;
+        dst[out++] = a;
+        dst[out++] = b;
+        dst[out++] = d;
+        dst[out++] = b;
+        dst[out++] = c;
+        dst[out++] = d;
+      }
+    }
+    return out;
+  }
+
+  const invAspect2 = 1 / (aspect * aspect);
+  const maxPerCell = edgeThreshold / (depthScale * segments);
+  const maxGrad2 = maxPerCell * maxPerCell;
+
+  for (let iy = 0; iy < segments; iy++) {
+    const row = iy * grid;
+    const nextRow = row + grid;
+    for (let ix = 0; ix < segments; ix++) {
+      const a = row + ix;
+      const b = nextRow + ix;
+      const c = b + 1;
+      const d = a + 1;
+
+      const da = depthGrid[a];
+      const db = depthGrid[b];
+      const dc = depthGrid[c];
+      const dd = depthGrid[d];
+
+      // Triangle (a, b, d): ∂z/∂u = (dd - da) * segments, ∂z/∂v = (da - db) * segments.
+      const dx1 = dd - da;
+      const dy1 = da - db;
+      if (dx1 * dx1 * invAspect2 + dy1 * dy1 <= maxGrad2) {
+        dst[out++] = a;
+        dst[out++] = b;
+        dst[out++] = d;
+      }
+
+      // Triangle (b, c, d): ∂z/∂u = (dc - db) * segments, ∂z/∂v = (dd - dc) * segments.
+      const dx2 = dc - db;
+      const dy2 = dd - dc;
+      if (dx2 * dx2 * invAspect2 + dy2 * dy2 <= maxGrad2) {
+        dst[out++] = b;
+        dst[out++] = c;
+        dst[out++] = d;
+      }
+    }
+  }
+  return out;
+}

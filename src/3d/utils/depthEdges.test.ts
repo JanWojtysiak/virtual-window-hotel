@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildBackgroundDepth,
+  buildFrontIndices,
   erodeNearness,
   fillBackgroundColors,
   stretchRatio,
@@ -101,5 +102,34 @@ describe('stretchRatio', () => {
 
   it('grows with depth scale and ignores the sign', () => {
     expect(stretchRatio(-0.05, 0.35, 256)).toBeCloseTo(0.05 * 0.35 * 256);
+  });
+});
+
+describe('buildFrontIndices', () => {
+  it('keeps every triangle on a flat grid or when depthScale is 0', () => {
+    const segments = 4;
+    const grid = new Float32Array((segments + 1) ** 2).fill(0.5);
+    const dst = new Uint16Array(segments * segments * 6);
+    expect(buildFrontIndices(grid, segments, 1.5, 0.35, 3, dst)).toBe(segments * segments * 6);
+
+    // Steep step, but depthScale = 0 → zero world slope, keep everything.
+    grid.fill(0, 0, 10);
+    grid.fill(1, 10);
+    expect(buildFrontIndices(grid, segments, 1.5, 0, 3, dst)).toBe(segments * segments * 6);
+  });
+
+  it('culls triangles stretched across a vertical depth jump while keeping flat neighbours', () => {
+    // 2×2 quads (3×3 vertices): left column far (0.1), middle & right columns near (0.9).
+    const segments = 2;
+    const depth = Float32Array.from([
+      0.1, 0.9, 0.9,
+      0.1, 0.9, 0.9,
+      0.1, 0.9, 0.9,
+    ]);
+    const dst = new Uint16Array(segments * segments * 6);
+    // Horizontal jump in left quads is 0.8 over 1/2 uv → gradU = 1.6; with aspect=1, depthScale=1 → slope = 1.6 > 1.0.
+    // Right-hand quads are completely flat (0.9 everywhere) → 2 quads × 2 triangles × 3 indices = 12 indices kept.
+    const count = buildFrontIndices(depth, segments, 1, 1, 1.0, dst);
+    expect(count).toBe(12);
   });
 });
