@@ -49,7 +49,7 @@ export class DepthGridBuilder {
   /** Downsampled grid for the main-thread fallback (computed lazily, once). */
   private base: Float32Array | null = null;
 
-  private readonly source: DepthGridSource;
+  private source: DepthGridSource;
   private readonly options: DepthGridBuilderOptions;
 
   constructor(source: DepthGridSource, options: DepthGridBuilderOptions) {
@@ -68,20 +68,32 @@ export class DepthGridBuilder {
       e.preventDefault?.();
       this.fallBack(new Error(e.message || 'worker crashed'));
     };
-    // Not transferred: React keeps the map for re-mounts (StrictMode, toggling 2D/3D).
-    this.worker.postMessage({
-      type: 'source',
-      depth: source.depth,
-      width: source.width,
-      height: source.height,
-      segments: options.segments,
-      colors: source.colors,
-    });
+    this.sendSourceToWorker(source);
   }
 
   /** Whether layers are computed in a worker (false = main-thread fallback). */
   get usesWorker(): boolean {
     return this.worker !== null;
+  }
+
+  /** Replaces the depth map and sampled photo colours in place without respawning the worker. */
+  setSource(source: DepthGridSource): void {
+    if (this.disposed) return;
+    this.source = source;
+    this.base = null;
+    this.sendSourceToWorker(source);
+  }
+
+  private sendSourceToWorker(source: DepthGridSource): void {
+    // Not transferred: React keeps the map for re-mounts (StrictMode, toggling 2D/3D).
+    this.worker?.postMessage({
+      type: 'source',
+      depth: source.depth,
+      width: source.width,
+      height: source.height,
+      segments: this.options.segments,
+      colors: source.colors,
+    });
   }
 
   request(smoothing: number): void {

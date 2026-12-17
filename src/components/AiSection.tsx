@@ -377,20 +377,23 @@ export function AiSection() {
             {!depthSource && ' Bez mapy głębi widok jest płaski – policz głębię w „AI nr 1”.'}
           </p>
           <ErrorBoundary
-            resetKey={windowSource}
+            resetKey={preview}
             fallback={(err, reset) => (
               <ErrorCard title="Widok 3D niedostępny" message={err.message} onRetry={reset} />
             )}
           >
-            <WindowView3D source={windowSource} depthScale={depthScale} smoothing={smoothing} />
+            <WindowView3D
+              source={windowSource}
+              depthScale={depthScale}
+              smoothing={smoothing}
+              paused={depthRunning}
+            />
           </ErrorBoundary>
         </article>
       )}
 
       {/* AI #1 – depth estimation */}
       <article className="mb-10 rounded-2xl border border-border bg-surface/60 px-6 py-7 mobile:px-4">
-
-
         {preview ? (
           <>
             <div className="grid grid-cols-2 gap-6 mobile:grid-cols-1">
@@ -426,7 +429,9 @@ export function AiSection() {
             </div>
 
             <div className="mt-6 flex flex-wrap items-center gap-3">
-              <span className="pixel-note text-[0.75rem] font-semibold text-text">Akcelerator:</span>
+              <span className="pixel-note text-[0.75rem] font-semibold text-text">
+                Akcelerator:
+              </span>
               <div
                 role="radiogroup"
                 aria-label="Akcelerator modelu"
@@ -503,7 +508,9 @@ export function AiSection() {
                     style={{ width: `${Math.round(depthStatus.overall * 100)}%` }}
                   />
                 </div>
-                <p className="pixel-note mt-2 text-[0.72rem] text-text-muted">{depthStatusText(depthStatus)}</p>
+                <p className="pixel-note mt-2 text-[0.72rem] text-text-muted">
+                  {depthStatusText(depthStatus)}
+                </p>
               </div>
             )}
 
@@ -589,6 +596,7 @@ export function AiSection() {
                         smoothing={smoothing}
                         edgeThreshold={edgeThreshold >= EDGE_OFF ? 1e9 : edgeThreshold}
                         showEdges={showEdges}
+                        paused={depthRunning}
                       />
                     </ErrorBoundary>
                     <div className="mt-4 grid max-w-2xl grid-cols-2 gap-6 mobile:grid-cols-1">
@@ -656,9 +664,7 @@ export function AiSection() {
               </div>
             )}
           </>
-        ) : (
-          null
-        )}
+        ) : null}
       </article>
 
       {/* Scene description via an LLM provider */}
@@ -739,7 +745,9 @@ export function AiSection() {
 
         {description && (
           <div className="mt-6 rounded-xl border border-border bg-bg-deep px-6 py-5">
-            <p className="pixel-note mb-3 text-[0.85rem] leading-[1.6] text-text">{description.description}</p>
+            <p className="pixel-note mb-3 text-[0.85rem] leading-[1.6] text-text">
+              {description.description}
+            </p>
             <p className="mb-2 pixel-note text-[0.75rem] text-text-soft">
               <strong>Nastrój:</strong> {description.mood}
             </p>

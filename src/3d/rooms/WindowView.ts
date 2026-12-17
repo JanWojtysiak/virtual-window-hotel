@@ -67,18 +67,23 @@ export interface WindowViewOptions {
   night: number;
   /** Starting rendering quality preference (default `'auto'`). */
   quality?: QualityPreference;
+  /** Pauses rendering while heavy background GPU tasks (like WebGPU depth inference) run. */
+  paused?: boolean;
   onLayersPending?(pending: boolean): void;
   onContextChange?(ok: boolean): void;
   onQualityChange?(effectiveTier: QualityTier): void;
 }
 
 export interface WindowViewHandle {
+  /** Replaces the outdoor photo and/or depth map in place without recreating the WebGL scene. */
+  setSource(source: DepthMeshSource): void;
   setDepthScale(value: number): void;
   setSmoothing(value: number): void;
   setRain(value: number): void;
   setWind(value: number): void;
   setNight(value: number): void;
   setQuality(preference: QualityPreference): void;
+  setPaused(paused: boolean): void;
   /** Moves virtual viewer closer (positive delta) or farther (negative delta). */
   stepCloser(delta: number): void;
   /** Resets viewer distance to 1:1 and re-calibrates the webcam neutral eye distance. */
@@ -100,7 +105,11 @@ function readGpuRendererName(renderer: THREE.WebGLRenderer): string | undefined 
   }
 }
 
-function effectiveTierFromDynamic(baseTier: QualityTier, postFx: PostFxMode, resScale: number): QualityTier {
+function effectiveTierFromDynamic(
+  baseTier: QualityTier,
+  postFx: PostFxMode,
+  resScale: number,
+): QualityTier {
   if (postFx === 'direct' || resScale < 0.8) return 'low';
   if (postFx === 'lite' || resScale < 0.95) return baseTier === 'high' ? 'medium' : baseTier;
   return baseTier;
@@ -194,17 +203,16 @@ export function mountWindowView(
     viewerRangeY: Math.abs(VIEWER_HEIGHT) + VIEWER_RANGE_Y,
     planeDistance: OUTDOOR_DISTANCE,
   });
-  const outdoorScale = outdoorPlaneScale(
-    relief.aspect,
-    extents.halfWidth,
-    extents.halfHeight,
-    1.04,
-  );
-  relief.object.scale.setScalar(outdoorScale);
+  const updateOutdoorScale = (): void => {
+    const scale = outdoorPlaneScale(relief.aspect, extents.halfWidth, extents.halfHeight, 1.04);
+    relief.object.scale.setScalar(scale);
+  };
+  updateOutdoorScale();
   relief.object.position.z = -OUTDOOR_DISTANCE;
   relief.object.traverse((o) => o.layers.set(OUTSIDE_LAYER));
   scene.add(relief.object);
-  const daySky = skyColor(source.image);
+  let currentImage = source.image;
+  let daySky = skyColor(source.image);
   const nightSky = new THREE.Color(0x0b1224);
   const sky = new THREE.Color();
 
@@ -266,7 +274,9 @@ export function mountWindowView(
 
   // --- Captured environment probes (sized to hardware tier). ---
   const roomProbe = createEnvironmentProbe(renderer, currentPreset.roomProbeSize, [OUTSIDE_LAYER]);
-  const floorProbe = createEnvironmentProbe(renderer, currentPreset.floorProbeSize, [OUTSIDE_LAYER]);
+  const floorProbe = createEnvironmentProbe(renderer, currentPreset.floorProbeSize, [
+    OUTSIDE_LAYER,
+  ]);
   const roomProbePosition = new THREE.Vector3(0, 0, 2.4);
   const floorProbePosition = new THREE.Vector3(
     0,
@@ -433,7 +443,10 @@ export function mountWindowView(
     stepCloser(-Math.sign(e.deltaY) * 0.08);
   };
   const onKeyDown = (e: KeyboardEvent): void => {
-    if ((e.code === 'Digit0' || e.code === 'Numpad0') && (pointerInside || document.fullscreenElement)) {
+    if (
+      (e.code === 'Digit0' || e.code === 'Numpad0') &&
+      (pointerInside || document.fullscreenElement)
+    ) {
       resetDepth();
     }
   };
@@ -466,9 +479,10 @@ export function mountWindowView(
     }
   });
 
-  // --- Pause GPU rendering when scrolled off-screen or when the browser tab is hidden. ---
+  // --- Pause GPU rendering when scrolled off-screen, hidden, or yielding to AI inference. ---
   let inViewport = true;
   let pageVisible = !document.hidden;
+  let paused = Boolean(options.paused);
   let wasPaused = false;
   const intersectionObserver =
     typeof IntersectionObserver !== 'undefined'
@@ -495,7 +509,7 @@ export function mountWindowView(
 
   let envCountdown = 0;
   renderer.setAnimationLoop((now) => {
-    if (!inViewport || !pageVisible) {
+    if (!inViewport || !pageVisible || paused) {
       wasPaused = true;
       return;
     }
@@ -559,6 +573,18 @@ export function mountWindowView(
   });
 
   return {
+    setSource(nextSource) {
+      const imageChanged = nextSource.image !== currentImage;
+      currentImage = nextSource.image;
+      relief.setSource(nextSource);
+      updateOutdoorScale();
+      if (imageChanged) {
+        daySky = skyColor(nextSource.image);
+        applyLighting();
+      } else {
+        envDirty = true;
+      }
+    },
     setDepthScale: relief.setDepthScale,
     setSmoothing: relief.setSmoothing,
     setRain(value) {
@@ -579,6 +605,9 @@ export function mountWindowView(
       postFx.setMode(currentPreset.postFx);
       applyResolution();
       notifyQuality();
+    },
+    setPaused(nextPaused) {
+      paused = nextPaused;
     },
     stepCloser,
     resetDepth,

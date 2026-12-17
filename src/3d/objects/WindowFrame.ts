@@ -74,169 +74,192 @@ function repeating(texture: THREE.Texture, maxAnisotropy: number, srgb: boolean)
   texture.anisotropy = maxAnisotropy;
 }
 
+let cachedTileCanvases: { color: HTMLCanvasElement; rough: HTMLCanvasElement } | null = null;
+const cachedPlasterCanvases = new Map<number, HTMLCanvasElement>();
+let cachedCeilingCanvas: HTMLCanvasElement | null = null;
+let cachedShadeCanvas: HTMLCanvasElement | null = null;
+
 /**
  * Large polished stone tiles: 1 texture repeat = 2.4 × 2.4 m, 2 × 2 tiles. Returns the
  * colour map and a roughness map (green channel): tiles are glossy with duller worn
- * patches, grout lines are matt.
+ * patches, grout lines are matt. The procedural source canvases are cached across mounts.
  */
 function createTileTextures(maxAnisotropy: number): {
   map: THREE.CanvasTexture;
   roughnessMap: THREE.CanvasTexture;
 } {
-  const size = 1024;
-  const color = createCanvas(size);
-  const rough = createCanvas(size);
-  const map = new THREE.CanvasTexture(color.canvas);
-  const roughnessMap = new THREE.CanvasTexture(rough.canvas);
-  repeating(map, maxAnisotropy, true);
-  repeating(roughnessMap, maxAnisotropy, false);
-  const ctx = color.ctx;
-  const rtx = rough.ctx;
-  if (!ctx || !rtx) return { map, roughnessMap };
-
-  const random = createRandom(11);
-  const tiles = 2;
-  const ts = size / tiles;
-  const roughStyle = (value: number, alpha = 1): string =>
-    `rgb(0 ${Math.round(value * 255)} 0 / ${alpha})`;
-  for (let ty = 0; ty < tiles; ty++) {
-    for (let tx = 0; tx < tiles; tx++) {
-      const x0 = tx * ts;
-      const y0 = ty * ts;
-      const l = randomRange(random, 24, 29);
-      ctx.fillStyle = `hsl(215 7% ${l}%)`;
-      ctx.fillRect(x0, y0, ts, ts);
-      rtx.fillStyle = roughStyle(randomRange(random, 0.13, 0.2));
-      rtx.fillRect(x0, y0, ts, ts);
-      // Speckles of the stone.
-      for (let k = 0; k < 1400; k++) {
-        ctx.fillStyle = `hsl(215 5% ${l + randomRange(random, -6, 8)}% / 0.3)`;
-        ctx.fillRect(
-          x0 + random() * ts,
-          y0 + random() * ts,
-          randomRange(random, 1, 4),
-          randomRange(random, 1, 4),
-        );
+  if (!cachedTileCanvases) {
+    const size = 1024;
+    const color = createCanvas(size);
+    const rough = createCanvas(size);
+    const ctx = color.ctx;
+    const rtx = rough.ctx;
+    if (ctx && rtx) {
+      const random = createRandom(11);
+      const tiles = 2;
+      const ts = size / tiles;
+      const roughStyle = (value: number, alpha = 1): string =>
+        `rgb(0 ${Math.round(value * 255)} 0 / ${alpha})`;
+      for (let ty = 0; ty < tiles; ty++) {
+        for (let tx = 0; tx < tiles; tx++) {
+          const x0 = tx * ts;
+          const y0 = ty * ts;
+          const l = randomRange(random, 24, 29);
+          ctx.fillStyle = `hsl(215 7% ${l}%)`;
+          ctx.fillRect(x0, y0, ts, ts);
+          rtx.fillStyle = roughStyle(randomRange(random, 0.13, 0.2));
+          rtx.fillRect(x0, y0, ts, ts);
+          // Speckles of the stone.
+          for (let k = 0; k < 1400; k++) {
+            ctx.fillStyle = `hsl(215 5% ${l + randomRange(random, -6, 8)}% / 0.3)`;
+            ctx.fillRect(
+              x0 + random() * ts,
+              y0 + random() * ts,
+              randomRange(random, 1, 4),
+              randomRange(random, 1, 4),
+            );
+          }
+          // A few soft veins.
+          for (let v = 0; v < 4; v++) {
+            ctx.strokeStyle = `hsl(215 6% ${l + randomRange(random, 4, 12)}% / 0.16)`;
+            ctx.lineWidth = randomRange(random, 1, 3);
+            ctx.beginPath();
+            ctx.moveTo(x0 + random() * ts, y0);
+            ctx.bezierCurveTo(
+              x0 + random() * ts,
+              y0 + ts * 0.33,
+              x0 + random() * ts,
+              y0 + ts * 0.66,
+              x0 + random() * ts,
+              y0 + ts,
+            );
+            ctx.stroke();
+          }
+          // Worn, duller patches where people walk.
+          for (let k = 0; k < 7; k++) {
+            const cx = x0 + random() * ts;
+            const cy = y0 + random() * ts;
+            const r = randomRange(random, ts * 0.12, ts * 0.35);
+            const g = rtx.createRadialGradient(cx, cy, 0, cx, cy, r);
+            g.addColorStop(0, roughStyle(0.34, 0.5));
+            g.addColorStop(1, roughStyle(0.34, 0));
+            rtx.fillStyle = g;
+            rtx.fillRect(cx - r, cy - r, r * 2, r * 2);
+          }
+        }
       }
-      // A few soft veins.
-      for (let v = 0; v < 4; v++) {
-        ctx.strokeStyle = `hsl(215 6% ${l + randomRange(random, 4, 12)}% / 0.16)`;
-        ctx.lineWidth = randomRange(random, 1, 3);
-        ctx.beginPath();
-        ctx.moveTo(x0 + random() * ts, y0);
-        ctx.bezierCurveTo(
-          x0 + random() * ts,
-          y0 + ts * 0.33,
-          x0 + random() * ts,
-          y0 + ts * 0.66,
-          x0 + random() * ts,
-          y0 + ts,
-        );
-        ctx.stroke();
-      }
-      // Worn, duller patches where people walk.
-      for (let k = 0; k < 7; k++) {
-        const cx = x0 + random() * ts;
-        const cy = y0 + random() * ts;
-        const r = randomRange(random, ts * 0.12, ts * 0.35);
-        const g = rtx.createRadialGradient(cx, cy, 0, cx, cy, r);
-        g.addColorStop(0, roughStyle(0.34, 0.5));
-        g.addColorStop(1, roughStyle(0.34, 0));
-        rtx.fillStyle = g;
-        rtx.fillRect(cx - r, cy - r, r * 2, r * 2);
+      // Grout lines (drawn last, so the patches do not polish them).
+      for (let k = 0; k < tiles; k++) {
+        ctx.fillStyle = 'rgb(8 9 11 / 0.85)';
+        ctx.fillRect(k * ts, 0, 3, size);
+        ctx.fillRect(0, k * ts, size, 3);
+        rtx.fillStyle = roughStyle(0.85);
+        ctx.fillRect(k * ts, 0, 3, size);
+        rtx.fillRect(k * ts, 0, 3, size);
+        rtx.fillRect(0, k * ts, size, 3);
       }
     }
+    cachedTileCanvases = { color: color.canvas, rough: rough.canvas };
   }
-  // Grout lines (drawn last, so the patches do not polish them).
-  for (let k = 0; k < tiles; k++) {
-    ctx.fillStyle = 'rgb(8 9 11 / 0.85)';
-    ctx.fillRect(k * ts, 0, 3, size);
-    ctx.fillRect(0, k * ts, size, 3);
-    rtx.fillStyle = roughStyle(0.85);
-    rtx.fillRect(k * ts, 0, 3, size);
-    rtx.fillRect(0, k * ts, size, 3);
-  }
+  const map = new THREE.CanvasTexture(cachedTileCanvases.color);
+  const roughnessMap = new THREE.CanvasTexture(cachedTileCanvases.rough);
+  repeating(map, maxAnisotropy, true);
+  repeating(roughnessMap, maxAnisotropy, false);
   return { map, roughnessMap };
 }
 
 /** Painted plaster: fine grain with large, barely visible uneven patches. */
 function createPlasterTexture(maxAnisotropy: number, seed: number): THREE.CanvasTexture {
-  const size = 512;
-  const { canvas, ctx } = createCanvas(size);
-  const texture = new THREE.CanvasTexture(canvas);
-  repeating(texture, maxAnisotropy, true);
-  if (!ctx) return texture;
-  const random = createRandom(seed);
-  ctx.fillStyle = 'rgb(236 236 236)';
-  ctx.fillRect(0, 0, size, size);
-  for (let k = 0; k < 40; k++) {
-    const cx = random() * size;
-    const cy = random() * size;
-    const r = randomRange(random, 60, 180);
-    const shade = random() < 0.5 ? 255 : 190;
-    // Draw wrapped copies, so the texture tiles without seams.
-    for (const ox of [-size, 0, size]) {
-      for (const oy of [-size, 0, size]) {
-        const g = ctx.createRadialGradient(cx + ox, cy + oy, 0, cx + ox, cy + oy, r);
-        g.addColorStop(0, `rgb(${shade} ${shade} ${shade} / 0.1)`);
-        g.addColorStop(1, `rgb(${shade} ${shade} ${shade} / 0)`);
-        ctx.fillStyle = g;
-        ctx.fillRect(cx + ox - r, cy + oy - r, r * 2, r * 2);
+  let canvas = cachedPlasterCanvases.get(seed);
+  if (!canvas) {
+    const size = 512;
+    const created = createCanvas(size);
+    canvas = created.canvas;
+    const ctx = created.ctx;
+    if (ctx) {
+      const random = createRandom(seed);
+      ctx.fillStyle = 'rgb(236 236 236)';
+      ctx.fillRect(0, 0, size, size);
+      for (let k = 0; k < 40; k++) {
+        const cx = random() * size;
+        const cy = random() * size;
+        const r = randomRange(random, 60, 180);
+        const shade = random() < 0.5 ? 255 : 190;
+        // Draw wrapped copies, so the texture tiles without seams.
+        for (const ox of [-size, 0, size]) {
+          for (const oy of [-size, 0, size]) {
+            const g = ctx.createRadialGradient(cx + ox, cy + oy, 0, cx + ox, cy + oy, r);
+            g.addColorStop(0, `rgb(${shade} ${shade} ${shade} / 0.1)`);
+            g.addColorStop(1, `rgb(${shade} ${shade} ${shade} / 0)`);
+            ctx.fillStyle = g;
+            ctx.fillRect(cx + ox - r, cy + oy - r, r * 2, r * 2);
+          }
+        }
+      }
+      for (let k = 0; k < 26000; k++) {
+        const shade = random() < 0.5 ? 255 : 150;
+        ctx.fillStyle = `rgb(${shade} ${shade} ${shade} / 0.07)`;
+        ctx.fillRect(random() * size, random() * size, 1.5, 1.5);
       }
     }
+    cachedPlasterCanvases.set(seed, canvas);
   }
-  for (let k = 0; k < 26000; k++) {
-    const shade = random() < 0.5 ? 255 : 150;
-    ctx.fillStyle = `rgb(${shade} ${shade} ${shade} / 0.07)`;
-    ctx.fillRect(random() * size, random() * size, 1.5, 1.5);
-  }
+  const texture = new THREE.CanvasTexture(canvas);
+  repeating(texture, maxAnisotropy, true);
   return texture;
 }
 
 /** Matt ceiling panels 1.2 × 0.6 m with thin shadow gaps; 1 repeat = 2.4 × 2.4 m. */
 function createCeilingTexture(maxAnisotropy: number): THREE.CanvasTexture {
-  const size = 1024;
-  const { canvas, ctx } = createCanvas(size);
-  const texture = new THREE.CanvasTexture(canvas);
-  repeating(texture, maxAnisotropy, true);
-  if (!ctx) return texture;
-  const random = createRandom(23);
-  const pw = size / 2;
-  const ph = size / 4;
-  for (let py = 0; py < 4; py++) {
-    for (let px = 0; px < 2; px++) {
-      const l = randomRange(random, 222, 238);
-      ctx.fillStyle = `rgb(${l} ${l} ${l})`;
-      ctx.fillRect(px * pw, py * ph, pw, ph);
+  if (!cachedCeilingCanvas) {
+    const size = 1024;
+    const { canvas, ctx } = createCanvas(size);
+    if (ctx) {
+      const random = createRandom(23);
+      const pw = size / 2;
+      const ph = size / 4;
+      for (let py = 0; py < 4; py++) {
+        for (let px = 0; px < 2; px++) {
+          const l = randomRange(random, 222, 238);
+          ctx.fillStyle = `rgb(${l} ${l} ${l})`;
+          ctx.fillRect(px * pw, py * ph, pw, ph);
+        }
+      }
+      for (let k = 0; k < 30000; k++) {
+        const shade = random() < 0.5 ? 255 : 140;
+        ctx.fillStyle = `rgb(${shade} ${shade} ${shade} / 0.06)`;
+        ctx.fillRect(random() * size, random() * size, 2, 2);
+      }
+      ctx.fillStyle = 'rgb(20 20 22 / 0.75)';
+      for (let px = 0; px < 2; px++) ctx.fillRect(px * pw, 0, 3, size);
+      for (let py = 0; py < 4; py++) ctx.fillRect(0, py * ph, size, 3);
     }
+    cachedCeilingCanvas = canvas;
   }
-  for (let k = 0; k < 30000; k++) {
-    const shade = random() < 0.5 ? 255 : 140;
-    ctx.fillStyle = `rgb(${shade} ${shade} ${shade} / 0.06)`;
-    ctx.fillRect(random() * size, random() * size, 2, 2);
-  }
-  ctx.fillStyle = 'rgb(20 20 22 / 0.75)';
-  for (let px = 0; px < 2; px++) ctx.fillRect(px * pw, 0, 3, size);
-  for (let py = 0; py < 4; py++) ctx.fillRect(0, py * ph, size, 3);
+  const texture = new THREE.CanvasTexture(cachedCeilingCanvas);
+  repeating(texture, maxAnisotropy, true);
   return texture;
 }
 
 /** Alpha ramp for the contact shadows in the corners: dark at v = 0, clear at v = 1. */
 function createShadeTexture(): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 4;
-  canvas.height = 64;
-  const ctx = canvas.getContext('2d');
-  const texture = new THREE.CanvasTexture(canvas);
-  if (!ctx) return texture;
-  // alphaMap reads the green channel. Canvas row 0 is the top of the texture (v = 1).
-  for (let y = 0; y < 64; y++) {
-    const v = 1 - y / 63;
-    const g = Math.round((1 - v) ** 2.2 * 255);
-    ctx.fillStyle = `rgb(${g} ${g} ${g})`;
-    ctx.fillRect(0, y, 4, 1);
+  if (!cachedShadeCanvas) {
+    const canvas = document.createElement('canvas');
+    canvas.width = 4;
+    canvas.height = 64;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      // alphaMap reads the green channel. Canvas row 0 is the top of the texture (v = 1).
+      for (let y = 0; y < 64; y++) {
+        const v = 1 - y / 63;
+        const g = Math.round((1 - v) ** 2.2 * 255);
+        ctx.fillStyle = `rgb(${g} ${g} ${g})`;
+        ctx.fillRect(0, y, 4, 1);
+      }
+    }
+    cachedShadeCanvas = canvas;
   }
-  return texture;
+  return new THREE.CanvasTexture(cachedShadeCanvas);
 }
 
 /**

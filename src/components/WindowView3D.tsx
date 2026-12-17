@@ -11,6 +11,7 @@ interface WindowView3DProps {
   source: DepthMeshSource;
   depthScale: number;
   smoothing: number;
+  paused?: boolean;
 }
 
 const QUALITY_CYCLE: readonly QualityPreference[] = ['auto', 'high', 'medium', 'low'];
@@ -24,7 +25,7 @@ const TIER_LABELS: Record<QualityTier, string> = {
 const TOP_BTN_CLASSES =
   'flex cursor-pointer items-center gap-1.5 rounded-full bg-bg-deep/70 px-3.5 py-2 text-[0.8rem] font-semibold text-text backdrop-blur transition-colors hover:bg-bg-deep/90 hover:text-accent';
 
-export function WindowView3D({ source, depthScale, smoothing }: WindowView3DProps) {
+export function WindowView3D({ source, depthScale, smoothing, paused = false }: WindowView3DProps) {
   const shellRef = useRef<HTMLDivElement | null>(null);
   const hostRef = useRef<HTMLDivElement | null>(null);
   const handleRef = useRef<WindowViewHandle | null>(null);
@@ -33,20 +34,29 @@ export function WindowView3D({ source, depthScale, smoothing }: WindowView3DProp
   const [night, setNight] = useState(0);
   const [quality, setQuality] = useState<QualityPreference>('auto');
   const [effectiveTier, setEffectiveTier] = useState<QualityTier>('medium');
-  const initial = useRef({ depthScale, smoothing, rain, wind, night, quality });
+  const latestProps = useRef({ source, depthScale, smoothing, rain, wind, night, quality, paused });
+  const mountedSourceRef = useRef<DepthMeshSource | null>(null);
   const [layersPending, setLayersPending] = useState(false);
   const [contextLost, setContextLost] = useState(false);
   const [immersive, setImmersive] = useState(false);
 
   useEffect(() => {
-    initial.current = { depthScale, smoothing, rain, wind, night, quality };
-  }, [depthScale, smoothing, rain, wind, night, quality]);
+    latestProps.current = { source, depthScale, smoothing, rain, wind, night, quality, paused };
+  });
 
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
-    const handle = mountWindowView(host, source, {
-      ...initial.current,
+    const init = latestProps.current;
+    mountedSourceRef.current = init.source;
+    const handle = mountWindowView(host, init.source, {
+      depthScale: init.depthScale,
+      smoothing: init.smoothing,
+      rain: init.rain,
+      wind: init.wind,
+      night: init.night,
+      quality: init.quality,
+      paused: init.paused,
       onLayersPending: setLayersPending,
       onContextChange: (ok) => setContextLost(!ok),
       onQualityChange: setEffectiveTier,
@@ -55,7 +65,14 @@ export function WindowView3D({ source, depthScale, smoothing }: WindowView3DProp
     return () => {
       handle.dispose();
       handleRef.current = null;
+      mountedSourceRef.current = null;
     };
+  }, []);
+
+  useEffect(() => {
+    if (!handleRef.current || mountedSourceRef.current === source) return;
+    mountedSourceRef.current = source;
+    handleRef.current.setSource(source);
   }, [source]);
 
   useEffect(() => handleRef.current?.setDepthScale(depthScale), [depthScale]);
@@ -64,6 +81,7 @@ export function WindowView3D({ source, depthScale, smoothing }: WindowView3DProp
   useEffect(() => handleRef.current?.setWind(wind), [wind]);
   useEffect(() => handleRef.current?.setNight(night), [night]);
   useEffect(() => handleRef.current?.setQuality(quality), [quality]);
+  useEffect(() => handleRef.current?.setPaused(paused), [paused]);
 
   const cycleQuality = useCallback(() => {
     setQuality((curr) => {

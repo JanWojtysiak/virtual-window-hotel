@@ -100,4 +100,24 @@ describe('DepthGridBuilder', () => {
     expect(got).toHaveLength(0);
     expect(worker.terminated).toBe(true);
   });
+
+  it('updates source in place without spawning a second worker', () => {
+    const worker = new FakeGridWorker();
+    const got: ReliefLayers[] = [];
+    const builder = new DepthGridBuilder(source, {
+      segments: SEGMENTS,
+      onLayers: (l) => got.push(l),
+      createWorker: () => worker,
+    });
+    const nextSource = {
+      depth: new Float32Array(6 * 6).fill(0.8),
+      width: 6,
+      height: 6,
+      colors: new Uint8ClampedArray(N * 4).fill(200),
+    };
+    builder.setSource(nextSource);
+    builder.request(2);
+    expect(worker.sent.map((m) => m.type)).toEqual(['source', 'source', 'layers']);
+    expect(worker.terminated).toBe(false);
+  });
 });

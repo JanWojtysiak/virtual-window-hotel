@@ -40,6 +40,10 @@ export interface PhotoRelief {
   /** Plane `aspect` wide and 1 high, centred on the origin, facing +z. */
   readonly object: THREE.Group;
   readonly aspect: number;
+  /** Shared colour texture of the current photo. */
+  readonly imageTexture: THREE.Texture;
+  /** Updates the photo and/or depth map in place without recreating WebGL resources. */
+  setSource(source: DepthMeshSource): void;
   setDepthScale(value: number): void;
   setSmoothing(value: number): void;
   setEdgeThreshold(value: number): void;
@@ -183,6 +187,16 @@ function createDepthTexture(grid: number): THREE.DataTexture {
   return tex;
 }
 
+function updatePlaneWidth(geometry: THREE.PlaneGeometry, width: number): void {
+  const pos = geometry.getAttribute('position') as THREE.BufferAttribute;
+  const uv = geometry.getAttribute('uv') as THREE.BufferAttribute;
+  for (let i = 0; i < pos.count; i++) {
+    pos.setX(i, (uv.getX(i) - 0.5) * width);
+  }
+  pos.needsUpdate = true;
+  geometry.computeBoundingSphere();
+}
+
 /**
  * Builds the photo bas-relief: a `segments × segments` plane whose vertices are pushed towards
  * +z by the depth map (in the vertex shader). Triangles stretched across depth jumps are
@@ -196,9 +210,11 @@ export function createPhotoRelief(
   const segments = Math.max(32, Math.round((options.segments ?? DEFAULT_SEGMENTS) / 2) * 2);
   const bgSegments = Math.max(16, segments / 2);
   const grid = segments + 1;
-  const aspect = source.aspect ?? source.width / source.height;
-  const frontGeometry = new THREE.PlaneGeometry(aspect, 1, segments, segments);
-  const bgGeometry = new THREE.PlaneGeometry(aspect, 1, bgSegments, bgSegments);
+  let currentAspect = source.aspect ?? source.width / source.height;
+  let currentImage = source.image;
+  let currentSmoothing = options.smoothing;
+  const frontGeometry = new THREE.PlaneGeometry(currentAspect, 1, segments, segments);
+  const bgGeometry = new THREE.PlaneGeometry(currentAspect, 1, bgSegments, bgSegments);
   const vertexShader = buildVertexShader(segments, grid);
 
   const imageTexture = new THREE.Texture(source.image);
@@ -222,7 +238,7 @@ export function createPhotoRelief(
 
   const depthScaleUniform = { value: options.depthScale };
   const edgeThresholdUniform = { value: options.edgeThreshold };
-  const aspectUniform = { value: aspect };
+  const aspectUniform = { value: currentAspect };
   const tintUniform = { value: new THREE.Color(1, 1, 1) };
 
   const frontMaterial = new THREE.ShaderMaterial({
@@ -255,10 +271,7 @@ export function createPhotoRelief(
   let ready = false;
   let showEdges = options.showEdges;
   let latestDepthGrid: Float32Array | null = null;
-  const front = new THREE.Mesh(
-    frontGeometry,
-    showEdges ? getDebugMaterial() : frontMaterial,
-  );
+  const front = new THREE.Mesh(frontGeometry, showEdges ? getDebugMaterial() : frontMaterial);
   front.renderOrder = 0;
   front.visible = false;
 
@@ -317,28 +330,55 @@ export function createPhotoRelief(
     options.onLayersReady?.();
   };
 
+  let currentColors = sampleImageColors(source.image, grid);
   const gridBuilder = new DepthGridBuilder(
     {
       depth: source.depth,
       width: source.width,
       height: source.height,
-      colors: sampleImageColors(source.image, grid),
+      colors: currentColors,
     },
     { segments, onLayers: applyLayers, onPendingChange: options.onLayersPending },
   );
-  gridBuilder.request(options.smoothing);
+  gridBuilder.request(currentSmoothing);
 
   const textures = [imageTexture, depthTexture, bgDepthTexture, bgColorTexture];
 
   return {
     object,
-    aspect,
+    get aspect() {
+      return currentAspect;
+    },
+    imageTexture,
+    setSource(nextSource) {
+      const nextAspect = nextSource.aspect ?? nextSource.width / nextSource.height;
+      if (Math.abs(nextAspect - currentAspect) > 1e-6) {
+        currentAspect = nextAspect;
+        aspectUniform.value = nextAspect;
+        updatePlaneWidth(frontGeometry, nextAspect);
+        updatePlaneWidth(bgGeometry, nextAspect);
+      }
+      if (nextSource.image !== currentImage) {
+        currentImage = nextSource.image;
+        imageTexture.image = nextSource.image;
+        imageTexture.needsUpdate = true;
+        currentColors = sampleImageColors(nextSource.image, grid);
+      }
+      gridBuilder.setSource({
+        depth: nextSource.depth,
+        width: nextSource.width,
+        height: nextSource.height,
+        colors: currentColors,
+      });
+      gridBuilder.request(currentSmoothing);
+    },
     setDepthScale(value) {
       if (depthScaleUniform.value === value) return;
       depthScaleUniform.value = value;
       rebuildFrontIndex();
     },
     setSmoothing(value) {
+      currentSmoothing = value;
       gridBuilder.request(value);
     },
     setEdgeThreshold(value) {

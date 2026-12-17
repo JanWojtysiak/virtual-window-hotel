@@ -7,6 +7,7 @@ interface DepthReliefProps {
   smoothing: number;
   edgeThreshold: number;
   showEdges: boolean;
+  paused?: boolean;
 }
 
 /**
@@ -19,23 +20,30 @@ export function DepthRelief({
   smoothing,
   edgeThreshold,
   showEdges,
+  paused = false,
 }: DepthReliefProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const handleRef = useRef<DepthMeshHandle | null>(null);
-  // Initial values for (re)mounting; later changes go through the handle.
-  const initial = useRef({ depthScale, smoothing, edgeThreshold, showEdges });
+  const latestProps = useRef({ source, depthScale, smoothing, edgeThreshold, showEdges, paused });
+  const mountedSourceRef = useRef<DepthMeshSource | null>(null);
   const [layersPending, setLayersPending] = useState(false);
   const [contextLost, setContextLost] = useState(false);
 
   useEffect(() => {
-    initial.current = { depthScale, smoothing, edgeThreshold, showEdges };
-  }, [depthScale, smoothing, edgeThreshold, showEdges]);
+    latestProps.current = { source, depthScale, smoothing, edgeThreshold, showEdges, paused };
+  });
 
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
-    const handle = mountDepthMesh(host, source, {
-      ...initial.current,
+    const init = latestProps.current;
+    mountedSourceRef.current = init.source;
+    const handle = mountDepthMesh(host, init.source, {
+      depthScale: init.depthScale,
+      smoothing: init.smoothing,
+      edgeThreshold: init.edgeThreshold,
+      showEdges: init.showEdges,
+      paused: init.paused,
       onLayersPending: setLayersPending,
       onContextChange: (ok) => setContextLost(!ok),
     });
@@ -43,7 +51,14 @@ export function DepthRelief({
     return () => {
       handle.dispose();
       handleRef.current = null;
+      mountedSourceRef.current = null;
     };
+  }, []);
+
+  useEffect(() => {
+    if (!handleRef.current || mountedSourceRef.current === source) return;
+    mountedSourceRef.current = source;
+    handleRef.current.setSource(source);
   }, [source]);
 
   useEffect(() => {
@@ -62,10 +77,17 @@ export function DepthRelief({
     handleRef.current?.setShowEdges(showEdges);
   }, [showEdges]);
 
+  useEffect(() => {
+    handleRef.current?.setPaused(paused);
+  }, [paused]);
+
   return (
     <div
       className="relative w-full overflow-hidden rounded-lg border border-border bg-bg-deep"
-      style={{ aspectRatio: String(source.aspect ?? source.width / source.height), maxHeight: '70vh' }}
+      style={{
+        aspectRatio: String(source.aspect ?? source.width / source.height),
+        maxHeight: '70vh',
+      }}
     >
       <div ref={hostRef} className="h-full w-full cursor-move touch-none" />
       {layersPending && (
